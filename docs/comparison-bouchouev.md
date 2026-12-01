@@ -125,9 +125,6 @@ positive by construction. Our implementation cannot represent 20 April 2020 —
 front WTI at −$40, the May/June spread at −$60 — because that state is outside
 the model's range, not merely improbable within it. DR's model has one tail; the
 oil market has two, and the second one is where the famous event lives.
-(`docs/integrated-model.md` adds the upper boundary, which brings contango and
-tank-tops into the model. Negative prices are still impossible under
-constant-elasticity demand.)
 
 ### A2. Demand elasticity — and a testable degeneracy
 
@@ -374,9 +371,9 @@ and gives up things DR keeps.
 across historical epochs? Bouchouev: given observable inventories, what is the
 spread worth today, and can I trade it? Judging either by the other's benchmark
 misses the point. The honest synthesis is that DR's structural mechanism and
-Bouchouev's boundary geometry are complements — and a model with DR's income
-dynamics *and* two boundaries with capacity normalisation does not exist in
-either text. `docs/integrated-model.md` builds one.
+Bouchouev's boundary geometry are complements. This repo uses them that way: it
+keeps Bouchouev's model as the base and asks which of DR's surviving insights
+improve it (`docs/dr-extends-bouchouev.md`).
 
 ---
 
@@ -396,11 +393,11 @@ Inherited from DR, and real:
 
 What our code does add is that items 1–2 are now *measurable* rather than
 rhetorical: `γ` is a parameter, the kink `a*` and the stockout frequency are
-reported, and the γ-sweep above runs in seconds. The next step this section
-originally proposed, an upper boundary `Xmax` with a cost penalty as `x → Xmax`,
-has since been built: `StorageModel(x_max=..., cost_convexity=...)`, documented
-in `docs/integrated-model.md`. Item 1 above therefore applies to the audited
-one-boundary model only. Negative prices remain outside both.
+reported, and the γ-sweep above runs in seconds. Fixing items 1–3 inside DR's
+model would mean adding an upper boundary and re-specifying it in spreads, which
+turns it into Bouchouev's object. So this repo goes the other way: it keeps
+Bouchouev's model and adds DR's surviving insights to it
+(`docs/dr-extends-bouchouev.md`).
 
 ---
 

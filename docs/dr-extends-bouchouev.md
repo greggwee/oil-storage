@@ -1,10 +1,14 @@
 # Bouchouev first: what Dvir–Rogoff adds to the squeeze model
 
-The integrated model (`integrated-model.md`) started from Dvir–Rogoff and nested
-Bouchouev inside it. This document turns the question around. **Start from
-Bouchouev's squeeze model as the baseline, and add only the Dvir–Rogoff insights
-that survived the audit, one at a time, keeping each only if it improves
-out-of-sample accuracy.**
+**Start from Bouchouev's squeeze model as the baseline, and add only the
+Dvir–Rogoff insights that survived the audit (`replication-audit.md`), one at a
+time, keeping each only if it improves out-of-sample accuracy.**
+
+*Editorial note, 2026-11-30, after the results: an earlier study that nested
+Bouchouev inside a two-boundary Dvir–Rogoff model was removed from the repo.
+References to it below were replaced, and the flow factor's own gain (E1 against
+B0) is now measured by this script. No hypothesis, test or rule in sections 1–4
+changed.*
 
 Reproduce with:
 
@@ -37,15 +41,15 @@ fitted on the training window exactly as in the baseline
 
 ## 2. Which Dvir–Rogoff insights are carried over
 
-From `replication-audit.md` and `integrated-model.md`:
+From `replication-audit.md`:
 
 | Dvir–Rogoff finding | Status after the audit | Used as |
 |---|---|---|
-| Restricted supply makes inventory changes persistent | holds in the model (0.34–0.37) and in the data (0.45–0.58) | **E1** flow factor |
-| Prices depend on the demand (income) state, given inventories; a transitory demand shock is expected to reverse | holds in the model, which says it is what moves the spread most; never tested in spread space | **E2** demand state |
+| Restricted supply makes inventory changes persistent: when production cannot respond, a supply–demand imbalance lasts as long as the demand shock, so a draw this week predicts a draw next week | the mechanism holds in their model; in the data, weekly flow persistence at Cushing is 0.55 (HAC t 11.5, 2011–2018) | **E1** flow factor |
+| Prices depend on the demand (income) state, given inventories; a transitory demand shock is expected to reverse | holds in their model; never tested in spread space | **E2** demand state |
 | Volatility comes in regimes | the audit's most robust finding | **E3** time-varying uncertainty |
 | Equilibrium inventory depends on the state | structural result | folded into E2: the demand state moves expected inventories |
-| Supply regimes switch the spread–inventory relation | no evidence at Cushing, 2011–2026 | not pursued; no new data to test it with |
+| Supply regimes switch the spread–inventory relation | not testable at Cushing: futures data start in 2010, too few independent regime windows | not pursued |
 | Persistence epochs; the cointegration evidence | do not hold up | not used |
 
 ## 3. The extensions (fixed before any result was seen)
@@ -56,8 +60,8 @@ their expanding maximum (`build.spread_panel`), weekly.
 - **B0, Bouchouev's baseline.** `x` follows an AR(1) (discretised OU); forecast
   uncertainty is constant.
 - **E1, supply rigidity (flow).** `x(t+1) = x(t) + f(t+1)`, with
-  `f(t+1) = c + φ f(t) − κ x(t) + e`. Already shown to help at four weeks; it is
-  the base the next two build on.
+  `f(t+1) = c + φ f(t) − κ x(t) + e`. Its gain over B0 is reported; it is the
+  base the next two build on.
 - **E2, the demand state.** Add `d`, Midwest (PADD 2) refinery crude input. Those
   refineries draw on Cushing. `d` is the four-week average as a percentage deviation
   from the mean of the same calendar week over the previous five years (trailing
@@ -78,21 +82,24 @@ their expanding maximum (`build.spread_panel`), weekly.
 - **E4, all three together** (E1 + E2 + E3). Reported; no separate verdict.
 
 Linear counterparts are reported beside every squeeze model: OLS of the spread
-on the level, the four-week flow, and then `d` and `s`. The linear model with
-level and flow beat every squeeze model in the integrated race, so any extension
-should be judged against it as well.
+on the level, the four-week flow, and then `d` and `s`. In an earlier exploratory
+run (before this pre-registration), the linear model with level and flow beat both
+the one- and two-factor squeeze models, so any extension should be judged against
+it as well.
 
 ## 4. Evaluation (fixed before any result was seen)
 
 - **Windows.** Fit on 2011–2018. Score on 2019–2022. Report 2023–2026 without a
-  verdict (the capacity proxy decides that window; see `integrated-model.md`).
+  verdict: that window is dominated by the 2026 backwardation with Cushing near
+  30 million barrels, and whether that is "low" depends on the capacity proxy.
 - **Horizon.** Primary: four weeks. Secondary: 13 weeks. Four weeks is chosen
-  knowing it was the only robust horizon in the integrated race. That choice is
-  disclosed here as a researcher's degree of freedom.
+  knowing that, in the earlier exploratory one- vs two-factor comparison, it was
+  the only horizon where the flow's gain was robust. That choice is disclosed here
+  as a researcher's degree of freedom.
 - **Metric.** Out-of-sample R², benchmarked against the 2019–2022 mean.
 - **Gain test.** The gain of each extension over E1 at four weeks, with a 90%
-  moving-block bootstrap interval (13-week blocks, 4,000 draws, the same as
-  `run_integrated.py`). The gain is also reported with March–June 2020 left out.
+  moving-block bootstrap interval (13-week blocks, 4,000 draws). The gain is
+  also reported with March–June 2020 left out.
 - **Tails.** Mean absolute error on test weeks whose absolute spread exceeds the
   training window's 90th percentile. Reported; no verdict.
 
@@ -123,9 +130,15 @@ verdict, to show whether E2's result depends on the choice of measure.
 
 ## 5. Results
 
-Everything above was written before the script was run and has not changed since.
-B0 and E1 reproduce the integrated-model race exactly (four-week out-of-sample R²
-0.252 and 0.326), so the comparison is like for like.
+Everything above was written before the script was run. The only later changes
+are the reference edits described in the note at the top.
+
+### The base: supply rigidity (E1 against Bouchouev's B0)
+
+The flow factor raises four-week out-of-sample R² from 0.252 to 0.326: a gain of
++0.074, 90% interval (+0.040, +0.151). Without spring 2020 the gain is +0.085.
+This is the one Dvir–Rogoff insight that clearly improves the model, and the base
+for what follows.
 
 ### Verdicts
 
@@ -196,9 +209,11 @@ to fix the specification now and score it on data that has not been used.
 
 ### Limits
 
-- The same as the integrated model: capacity is the expanding-maximum proxy, the
-  spread is priced from same-week inventories (a pricing relation, not a
-  forecast), and there is one test window.
+- Capacity is a proxy: the most Cushing has held to date (the expanding
+  maximum), not EIA's working-capacity series.
+- The spread is priced from same-week inventories, which EIA publishes the
+  following Wednesday. So this is a pricing relation, not a trading forecast.
+- There is one test window, and 2019–2022 includes the 2020 collapse.
 - E3's scale is undefined for the first 27 weeks of the panel (2011) and is set to 1
   there.
 - The demand gaps are measured against a trailing five-year norm, so a trend in

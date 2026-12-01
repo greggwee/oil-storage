@@ -10,13 +10,10 @@ on data through 2026:
 2. **Bouchouev's practitioner model.** It models the same question differently:
    the futures spread against storage-capacity utilisation, with a squeeze at each
    storage boundary. Its empirical claims are tested on WTI and Cushing data.
-3. **The two combined.** A two-boundary version of the structural model contains
-   Bouchouev's squeeze model as a special case. Feeding its implied inventory
-   dynamics back into his model is then tested for out-of-sample accuracy.
-4. **Bouchouev first.** The same question turned around: start from his model
-   and add the Dvir–Rogoff insights that survived the audit one at a time,
-   keeping each only if it improves out-of-sample accuracy. The tests and pass/fail
-   rules were written down before any results were seen.
+3. **Extending Bouchouev with what survives from Dvir–Rogoff.** Start from his
+   model and add the Dvir–Rogoff insights that survived the audit one at a
+   time, keeping each only if it improves out-of-sample accuracy. The tests and
+   pass/fail rules were written down before any results were seen.
 
 - Dvir, E. and K. Rogoff (2009), *Three Epochs of Oil*, NBER WP 14927.
 - Dvir, E. and K. Rogoff (2014), *Demand effects and speculation in oil markets:
@@ -25,8 +22,8 @@ on data through 2026:
   Market*, Springer.
 
 The replication of both papers runs end to end with no API keys. The
-Bouchouev and integrated-model parts also need a WTI futures curve, which comes
-from Databento and is not redistributed here.
+Bouchouev parts also need a WTI futures curve, which comes from Databento and
+is not redistributed here.
 
 ```bash
 pip install -r requirements.txt
@@ -44,9 +41,6 @@ python scripts/run_model.py
 python scripts/run_spread_inventory.py
 ```
 ```bash
-python scripts/run_integrated.py
-```
-```bash
 python scripts/run_extensions.py
 ```
 ```bash
@@ -58,7 +52,7 @@ scripts need a futures curve: the cached `outputs/cl_curve_daily.csv` (written
 by notebook 05) or a Databento pull, which needs `DATABENTO_API_KEY` in `.env`.
 Every other input is a keyless public download.
 
-**Five documents, in reading order:**
+**Four documents, in reading order:**
 
 1. [notebooks/01_theory_and_algorithm.ipynb](notebooks/01_theory_and_algorithm.ipynb)
    — the model, the mechanism, and what each estimator computes.
@@ -66,9 +60,7 @@ Every other input is a keyless public download.
    against the papers, what replicates, and where the papers do not hold up.
 3. [docs/comparison-bouchouev.md](docs/comparison-bouchouev.md) — the model's
    assumptions against Bouchouev's *Virtual Barrels*.
-4. [docs/integrated-model.md](docs/integrated-model.md) — the two frameworks
-   combined, what that predicts, and how it fares against the data.
-5. [docs/dr-extends-bouchouev.md](docs/dr-extends-bouchouev.md) — Bouchouev's
+4. [docs/dr-extends-bouchouev.md](docs/dr-extends-bouchouev.md) — Bouchouev's
    model as the baseline, and which Dvir–Rogoff insights improve it.
 
 ---
@@ -251,45 +243,9 @@ proxied; real working-capacity data are needed before reading that window.
 
 ---
 
-## The integrated model
-
-Bouchouev's squeeze model assumes its inventory process; Dvir–Rogoff's model can
-generate one. `StorageModel(x_max=...)` adds a storage capacity — the second
-boundary — and the result is expressed in Bouchouev's coordinates: capacity
-utilisation and the futures spread. Run at demand elasticity −0.1, where only
-the elasticity bounds the one-boundary model's storage.
-
-**Three bridges, all verified in the model:**
-
-1. *The squeeze formula is nested.* The model's spread decomposes exactly into
-   P(stockout) × an upside squeeze + P(full) × a downside squeeze + carry — his
-   eq. 3.12 with finite squeeze sizes set by the demand curve.
-2. *The supply regime is the inventory process.* Restricted supply gives
-   inventory persistence of 0.90–0.95 and makes inventory **changes** persistent
-   (0.34–0.37); flexible supply gives 0.46–0.66 and none (0.00).
-3. *A capacity cures the degeneracy* at realistic elasticity.
-
-**Against weekly Cushing data:**
-
-| | result |
-|---|---|
-| inventory changes are persistent (0.45–0.58 weekly, robust to seasonal adjustment) | the restricted-supply signature, in every window |
-| squeeze model with a second factor (level + flow) vs the book's one-factor version | better at every horizon on 2019–2022 (out-of-sample R² 0.33–0.36 against 0.25–0.31), but only the four-week gain (0.25 → 0.33) is statistically clear and survives dropping spring 2020 |
-| squeeze shape vs a straight line in level and flow | **loses** out of sample (0.36 against 0.40) |
-| does the signature vary with measured US supply elasticity? | **no evidence**: one of three rank correlations has the predicted sign |
-| 2023–2026 | **unexplained** by every model |
-
-So the one change with clear empirical support, at a four-week horizon, is
-replacing the squeeze model's one-factor inventory process with level-plus-flow. The regime-switch prediction
-is sharp and cheap to test, and so far the answer is no. The calibration is
-illustrative and the capacity series is a stand-in.
-
----
-
 ## Bouchouev first: what Dvir–Rogoff adds
 
-The integrated model nests Bouchouev inside Dvir–Rogoff. This step turns the
-question around. Bouchouev's eq. (3.12) prices the spread off a forecast of
+Start from Bouchouev's model and keep only what improves it. His eq. (3.12) prices the spread off a forecast of
 inventories, and it holds for any forecast, so each Dvir–Rogoff insight enters as a
 better inventory forecast. The tests and pass/fail rules were written down before
 anything was run. Fitted on 2011–2018, scored on 2019–2022, four-week horizon:
@@ -297,7 +253,7 @@ anything was run. Fitted on 2011–2018, scored on 2019–2022, four-week horizo
 | Dvir–Rogoff insight added to Bouchouev | out-of-sample R² | verdict |
 |---|---|---|
 | none (Bouchouev's one-factor model) | 0.252 | baseline |
-| supply rigidity: persistent flows | 0.326 | robust gain (integrated-model race) |
+| supply rigidity: persistent flows | 0.326 | **robust gain**: +0.074, 90% interval (+0.040, +0.151); +0.085 without spring 2020 |
 | + demand state (Midwest refinery runs) | 0.345 | **not supported**: weak mechanism, gain not distinguishable from zero |
 | + volatility regimes | 0.316 | **not supported**: no mechanism, slightly worse |
 | *exploratory:* + income cycle (industrial production) | 0.364 | gain clears zero after a multiple-comparison correction, but rests on 2021–22 and was found after the fact |
@@ -325,8 +281,8 @@ Three things would improve it:
 3. **EIA working storage capacity** for Cushing, to replace the capacity
    stand-in in the spread analysis.
 
-Databento supplies the WTI futures curve (notebooks 05–06 and the spread and
-integrated scripts). Use **calendar** ranking (`CL.c.*`); open-interest ranking
+Databento supplies the WTI futures curve (notebook 05 and the spread and
+extension scripts). Use **calendar** ranking (`CL.c.*`); open-interest ranking
 is not in expiry order. The front two or three contracts for 2010–2026 cost well
 under $1 and are cached in `data/raw`. Long single requests can stall on the
 vendor's side; quarterly requests do not.
@@ -365,17 +321,15 @@ oilstorage/
     baiperron.py         multiple structural breaks
     cointegration.py     DF-GLS, Johansen, VECM, identity check and LR test
   model/
-    storage.py           the 2x2 model, optional second boundary, model-implied spreads
-    simulate.py          impulse responses, volatility paths, dispersion, implied curve
+    storage.py           the 2x2 storage model and its solver
+    simulate.py          impulse responses, volatility paths, dispersion
     squeeze.py           Bouchouev's squeeze model: one- and two-factor, estimation
     extensions.py        Dvir-Rogoff insights as inventory forecasts for the squeeze model
 notebooks/               01 theory · 02 epochs · 03 cointegration · 04 model · 05 futures
-                         · 06 integrated model
 scripts/                 run_epochs · run_cointegration · run_model · run_spread_inventory
-                         · run_integrated · run_extensions
-docs/                    replication-audit · comparison-bouchouev · integrated-model
-                         · dr-extends-bouchouev
-tests/                   89 tests, including replication checks on the papers' windows
+                         · run_extensions
+docs/                    replication-audit · comparison-bouchouev · dr-extends-bouchouev
+tests/                   75 tests, including replication checks on the papers' windows
 ```
 
 ---

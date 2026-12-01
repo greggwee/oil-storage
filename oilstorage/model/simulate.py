@@ -70,57 +70,11 @@ __all__ = [
     "shock_amplification",
     "volatility_path",
     "off_grid_share",
-    "implied_curve",
 ]
 
 
 def _mean_state(sol: Solution, reps: int) -> dict[str, np.ndarray]:
     return {n: np.full(reps, sol.model.exog_mean(n)) for n in sol.exog_names}
-
-
-def implied_curve(
-    sol: Solution,
-    *,
-    T: int = 300,
-    reps: int = 200,
-    burn: int = 40,
-    seed: int = 20230301,
-) -> dict[str, np.ndarray]:
-    """Simulate the model and express it in Bouchouev's coordinates.
-
-    Returns ``(reps, T - burn)`` arrays of
-
-    ``util``        storage as a share of capacity
-    ``spread``      the deferred time spread (first contract less second),
-                    positive in backwardation
-    ``spread_pct``  the same, as a share of the spot price
-    ``price``       the spot price
-
-    plus ``off_grid_share``.  These are what the squeeze model is fitted to in
-    the data, so anything in :mod:`oilstorage.model.squeeze` can be run on a
-    structural cell: :func:`~oilstorage.model.squeeze.fit_ou` gives the ``k``
-    that cell implies, :func:`~oilstorage.model.squeeze.fit_flow` its flow
-    persistence, and :func:`~oilstorage.model.squeeze.curve_moments` the shape
-    of its spread curve.
-    """
-    m = sol.model
-    if m.x_max is None:
-        raise ValueError("implied_curve needs a model with a capacity x_max")
-    a0, _ = steady_state(sol)
-    rng = np.random.default_rng(seed)
-    paths = _paths(sol, rng.standard_normal((reps, T)) * m.shock_sd, a0)
-    keep = slice(burn, None)
-    a = paths["availability"][:, keep]
-    exog = {n: paths[n][:, keep].ravel() for n in sol.exog_names}
-    spread = sol.spread_at(a.ravel(), **exog).reshape(a.shape)
-    price = paths["price"][:, keep]
-    return {
-        "util": paths["storage"][:, keep] / m.x_max,
-        "spread": spread,
-        "spread_pct": spread / price,
-        "price": price,
-        "off_grid_share": off_grid_share(sol, paths),
-    }
 
 
 def steady_state(sol: Solution, *, tol: float = 1e-12, max_iter: int = 500) -> tuple[float, float]:

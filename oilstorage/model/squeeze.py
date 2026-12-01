@@ -27,9 +27,7 @@ What this module adds
 ---------------------
 * **Finite squeeze sizes.**  The book's boundary payoffs are unit Dirac masses.
   :func:`squeeze_spread` scales them by ``amp_low`` and ``amp_high``, so the size
-  of each squeeze is estimated rather than assumed.  A structural storage model
-  delivers exactly this form with finite, model-determined sizes -- see
-  :meth:`oilstorage.model.storage.Solution.spread_decomposition`.
+  of each squeeze is estimated rather than assumed.
 * **Estimation.**  :func:`fit_ou` recovers ``(k, xbar, sigma)`` from an observed
   inventory series; :func:`fit_squeeze` fits the spread curve.  Fitting the two
   separately is deliberate: it asks whether the inventory dynamics you can
@@ -414,7 +412,8 @@ def fit_boundary_curve(spread, mean, width, x_min: float, x_max: float) -> Squee
     Equation (3.12) holds for whatever transition density the inventory process
     has.  ``mean`` and ``width`` are the forecast mean and standard deviation of
     inventories at the pricing horizon, observation by observation, from any
-    model -- one factor, two factors, or a structural one.
+    model -- one factor, two factors, or the extensions in
+    :mod:`oilstorage.model.extensions`.
     """
     s = np.asarray(spread, dtype=float)
     mean = np.asarray(mean, dtype=float)

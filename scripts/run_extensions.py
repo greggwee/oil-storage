@@ -77,7 +77,8 @@ def main() -> None:
 
     # ---- (a) mechanism checks on the training window
     print("\n(a) MECHANISM, training window 2011-2018")
-    mech = {}
+    mech = {"E1": {"phi": float(e1.coef.loc["f", "coef"]), "t_hac": float(e1.coef.loc["f", "t_hac"])}}
+    print(f"  E1 flow persistence phi {mech['E1']['phi']:.3f} (HAC t {mech['E1']['t_hac']:+.2f})")
     for k, label in DEMANDS.items():
         c = e2[k].coef.loc["d"]
         rho = e2[k].demand_coef.loc["d", "coef"]
@@ -158,6 +159,11 @@ def main() -> None:
           "(13-week moving-block bootstrap)")
     yt = y[test]
     gains = {}
+    # E1 is the base the others build on; its own gain over Bouchouev's B0 first
+    g = ex.block_bootstrap_gain(yt, preds[("B0", PRIMARY_H)][test], preds[("E1", PRIMARY_H)][test])
+    g["gain excl. spring 2020"] = (ex.r2_oos(y[test & ~spring], preds[("E1", PRIMARY_H)][test & ~spring])
+                                   - ex.r2_oos(y[test & ~spring], preds[("B0", PRIMARY_H)][test & ~spring]))
+    gains["E1 (vs B0)"] = g
     for name in ["E2:d_padd2", "E3", "E4", "E2:d_us_ref", "E2:d_products", "E2:d_ip"]:
         base, new = preds[("E1", PRIMARY_H)], preds[(name, PRIMARY_H)]
         g = ex.block_bootstrap_gain(yt, base[test], new[test])

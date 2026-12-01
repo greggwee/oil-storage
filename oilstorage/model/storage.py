@@ -231,129 +231,7 @@ class Solution:
     def storage_at(self, a, **exog) -> np.ndarray:
         a_arr = np.atleast_1d(np.asarray(a, dtype=float))
         out = self._eval(self.storage, a, **exog)
-        upper = np.maximum(np.broadcast_to(a_arr, out.shape) - 1e-9, 0.0)
-        if self.model.x_max is not None:
-            upper = np.minimum(upper, self.model.x_max)
-        return np.clip(out, 0.0, upper)
-
-    # -- spreads: the model in Bouchouev's coordinates -----------------------
-
-    def _expect_grid(self, fn) -> np.ndarray:
-        """``E[fn(a', exog')]`` at every grid node, under the storage rule.
-
-        ``fn(a, exog_dict)`` is evaluated at next period's state for each
-        quadrature node.  Returns an array shaped like :attr:`price`.
-        """
-        m = self.model
-        names = self.exog_names
-        mesh = np.meshgrid(*self.exog_grids, indexing="ij")
-        state = {n: g.ravel() for n, g in zip(names, mesh)}
-        n_a = self.a_grid.size
-        n_e = state[names[0]].size
-        z = np.broadcast_to(np.asarray(m.effective_supply(state), dtype=float), (n_e,))
-        x = self.storage.reshape(n_a, n_e)
-        shocks, weights = _gauss_hermite(m.n_quad, m.shock_sd)
-        out = np.zeros((n_a, n_e))
-        for eps, w in zip(shocks, weights):
-            shock = np.full(n_e, eps)
-            nxt = m.exog_next(state, shock)
-            g = np.broadcast_to(m.growth_factor(state, nxt, shock), (n_e,))
-            a_next = (x + z[None, :]) / g[None, :]
-            exog_next = {
-                n: np.broadcast_to(nxt[n][None, :], (n_a, n_e)).ravel() for n in names
-            }
-            out += w * np.asarray(fn(a_next.ravel(), exog_next)).reshape(n_a, n_e)
-        return out.reshape(self.storage.shape)
-
-    def _upper_bound(self, upper_tol: float = 1e-6) -> float:
-        """Storage at or above this counts as being at capacity."""
-        x_max = self.model.x_max
-        return np.inf if x_max is None else x_max * (1.0 - upper_tol)
-
-    def _front_at(self, a, exog: dict, upper_tol: float = 1e-6):
-        """Front spread ``p - E[p']`` and storage at arbitrary states.
-
-        In the interior the spread is known exactly from the arbitrage
-        condition, ``p - (p + cost)/beta``, so it is computed that way rather
-        than interpolated: the spread jumps at the kinks where a boundary
-        starts to bind, and interpolating across a kink would smear a squeeze
-        into states where carry holds.  At a boundary, ``E[p']`` is smooth and
-        is interpolated.
-        """
-        m = self.model
-        p = self.price_at(a, **exog)
-        x = self.storage_at(a, **exog)
-        interior = (x > 1e-9) & (x < self._upper_bound(upper_tol))
-        expected_next = self._eval(self._spread_grids()["expected_next"], a, **exog)
-        carry = p - (p + m.storage_cost(x)) / m.cal.beta
-        return np.where(interior, carry, p - expected_next), x
-
-    def _spread_grids(self) -> dict[str, np.ndarray]:
-        """Front and deferred spreads on the grid, computed once."""
-        cache = self.__dict__.setdefault("_cache", {})
-        if "expected_next" not in cache:
-            cache["expected_next"] = self._expect_grid(lambda a, e: self.price_at(a, **e))
-            cache["front"] = self.price - cache["expected_next"]
-            cache["deferred"] = self._expect_grid(lambda a, e: self._front_at(a, e)[0])
-        return cache
-
-    def spread_at(self, a, *, which: str = "deferred", **exog) -> np.ndarray:
-        """The model's time spread, positive in backwardation.
-
-        ``which="front"``
-            ``P(t) - E_t[P(t+1)]``: spot against the next contract.  In the
-            interior this is pinned at minus the cost of carry by arbitrage; it
-            moves only when a boundary binds *today*.
-        ``which="deferred"`` (default)
-            ``E_t[P(t+1)] - E_t[P(t+2)]``: the first contract against the
-            second, viewed before either expires.  This is the counterpart of
-            the M1 - M2 spread in the data, and it is a smooth function of
-            inventories because it averages over whether a boundary will bind
-            at the front contract's expiry.
-        """
-        if which == "front":
-            a_arr = np.atleast_1d(np.asarray(a, dtype=float))
-            return self._front_at(a_arr, {k: np.atleast_1d(v) for k, v in exog.items()})[0]
-        if which == "deferred":
-            return self._eval(self._spread_grids()["deferred"], a, **exog)
-        raise ValueError("which must be 'front' or 'deferred'")
-
-    def spread_decomposition(self, *, upper_tol: float = 1e-6) -> dict[str, np.ndarray]:
-        """Split the deferred spread by what happens at the front expiry.
-
-        Returns grids for the probability of a stockout (``pi_low``) and of
-        hitting capacity (``pi_high``) next period, and the part of the deferred
-        spread contributed by each case::
-
-            deferred = low + high + interior
-                     = pi_low * B_low + pi_high * B_high + pi_int * (-carry)
-
-        which is Bouchouev's eq. (3.12) -- the spread as the probability of an
-        upside squeeze, less the probability of a downside one, less carry --
-        with the squeeze sizes ``B`` determined by the model instead of being
-        Dirac masses.  ``upper_tol`` sets how close to ``x_max`` counts as full.
-        """
-        cap = self._upper_bound(upper_tol)
-
-        def parts(a, e):
-            f_next, x_next = self._front_at(a, e, upper_tol)
-            return x_next <= 1e-9, x_next >= cap, f_next
-
-        out = {
-            "pi_low": self._expect_grid(lambda a, e: parts(a, e)[0].astype(float)),
-            "pi_high": self._expect_grid(lambda a, e: parts(a, e)[1].astype(float)),
-            "low": self._expect_grid(lambda a, e: (lambda l, h, f: f * l)(*parts(a, e))),
-            "high": self._expect_grid(lambda a, e: (lambda l, h, f: f * h)(*parts(a, e))),
-        }
-        out["deferred"] = self._spread_grids()["deferred"]
-        out["interior"] = out["deferred"] - out["low"] - out["high"]
-        return out
-
-    def utilisation(self, x) -> np.ndarray:
-        """Storage as a share of capacity -- Bouchouev's inventory variable."""
-        if self.model.x_max is None:
-            raise ValueError("utilisation needs a capacity x_max")
-        return np.asarray(x, dtype=float) / self.model.x_max
+        return np.clip(out, 0.0, np.maximum(np.broadcast_to(a_arr, out.shape) - 1e-9, 0.0))
 
     def mean_exog(self) -> dict[str, float]:
         """The unconditional mean of each exogenous state."""
@@ -388,34 +266,12 @@ class StorageModel:
     exog_span: float = 3.0     # grid half-width, in unconditional sd
     logy_span: float = 0.45    # half-width for log relative income when it is
                                # a random walk and has no unconditional sd
-    #: Effective storage capacity -- the second boundary.  ``None`` reproduces
-    #: Dvir and Rogoff's model, which has only ``x >= 0``.  With a capacity,
-    #: storage is capped at ``x_max`` and anything beyond must be consumed, so
-    #: the price is forced down: the mirror image of a stockout, and the
-    #: tank-tops case Bouchouev insists oil models need (*Virtual Barrels*,
-    #: sec. 3.2).  Capacity is in effective units, i.e. it grows with income.
-    x_max: float | None = None
-    #: Curvature of the storage cost.  The per-barrel cost is
-    #: ``C + cost_convexity * u / (1 - u)`` with ``u = x / x_max``, so it rises
-    #: without limit as storage approaches capacity, as in the book's eq. (3.4).
-    #: Zero keeps Dvir and Rogoff's constant cost and a hard cap.
-    cost_convexity: float = 0.0
 
     def __post_init__(self):
         if self.demand not in DEMAND_PROCESSES:
             raise ValueError(f"demand must be one of {DEMAND_PROCESSES}")
         if self.supply not in SUPPLY_REGIMES:
             raise ValueError(f"supply must be one of {SUPPLY_REGIMES}")
-        if self.cost_convexity and self.x_max is None:
-            raise ValueError("a convex storage cost needs a capacity x_max")
-
-    def storage_cost(self, x: np.ndarray) -> np.ndarray:
-        """Marginal cost of carrying a barrel, given the amount stored."""
-        x = np.asarray(x, dtype=float)
-        if not self.cost_convexity:
-            return np.full_like(x, self.cal.C)
-        u = np.clip(x / self.x_max, 0.0, 1.0 - 1e-12)
-        return self.cal.C + self.cost_convexity * u / (1.0 - u)
 
     # -- which states this cell needs ---------------------------------------
 
@@ -560,19 +416,13 @@ class StorageModel:
                 p_next = _interp_a(
                     Pq, a_grid, a_next.reshape(self.n_a, n_pts)
                 ).reshape(self.n_a, n_e, n_q)
-                return cal.beta * (np.maximum(p_next, 1e-12) @ qweights) - self.storage_cost(x)
+                return cal.beta * (np.maximum(p_next, 1e-12) @ qweights) - cal.C
 
             zero = np.zeros((self.n_a, n_e))
             interior = expected(zero) > spot
 
             lo = zero
             hi = np.broadcast_to(A, spot.shape) * (1.0 - 1e-10)
-            if self.x_max is not None:
-                # The second boundary.  If arbitrageurs would still like to
-                # store more at the cap, the bisection runs into it and stops:
-                # x = x_max, and the price is whatever clears forced consumption.
-                cap = self.x_max * (1.0 - 1e-9 if self.cost_convexity else 1.0)
-                hi = np.minimum(hi, cap)
             for _ in range(bisect):
                 mid = 0.5 * (lo + hi)
                 gap = np.maximum(

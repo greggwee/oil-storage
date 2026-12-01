@@ -167,22 +167,3 @@ DR2009_FIGURES = Calibration(
 
 #: The growth-rate shock DR2009 apply in Figures 6-8, in levels of ``mu``.
 DR2009_SHOCK = 0.09
-
-#: Calibration for the integrated, two-boundary model.  It departs from Dvir
-#: and Rogoff in the one way Bouchouev's critique demands: demand elasticity is
-#: -0.1 rather than -0.5.  At that elasticity only the elasticity bounds their
-#: model's storage (a fifth to a half of a period's supply in steady state; see
-#: ``scripts/run_model.py`` part C), so it is paired with a capacity,
-#: :data:`INTEGRATED_XMAX`.  Shock sizes are scaled down so that price volatility
-#: stays in a sensible range at the steeper demand curve, and the storage cost is
-#: lower so that inventories are held in normal times rather than only in
-#: transitions.  It is an illustrative calibration chosen so that both
-#: boundaries are visited, not an estimate.
-INTEGRATED = Calibration(
-    gamma=10.0, C=0.005, beta=0.97, mu=0.02, rho=0.60, phi=0.45,
-    sigma_eps=0.03, sigma_nu=0.01,
-)
-
-#: Effective storage capacity for :data:`INTEGRATED`, as a share of one period's
-#: trend supply.
-INTEGRATED_XMAX = 0.12
