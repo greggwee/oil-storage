@@ -51,6 +51,9 @@ __all__ = [
     "annual_prices",
     "monthly_panel",
     "spread_panel",
+    "seasonal_gap",
+    "trend_gap",
+    "extension_panel",
     "describe_sources",
 ]
 
@@ -105,6 +108,67 @@ def spread_panel(*, max_age: float | None = None) -> pd.DataFrame:
     wk["util_trailing"] = wk["stocks"] / wk["stocks"].rolling(260, min_periods=52).max()
     wk["spread_pct"] = wk["spread"] / wk["m1"]
     return wk.dropna()
+
+
+def seasonal_gap(weekly: pd.Series, *, years: int = 5, average: int = 4) -> pd.Series:
+    """Percentage gap of a weekly series from its own seasonal norm, trailing only.
+
+    The series is first averaged over ``average`` weeks.  The norm for a week
+    is the mean of that averaged value in the same calendar week of each of the
+    previous ``years`` years -- never the current year, so nothing is borrowed
+    from the future.  Week 53 is treated as week 52.
+    """
+    s = weekly.dropna().resample("W-FRI").last().rolling(average, min_periods=average).mean()
+    iso = s.index.isocalendar()
+    frame = pd.DataFrame({"v": s.to_numpy(), "year": iso.year.to_numpy(),
+                          "week": np.minimum(iso.week.to_numpy(), 52)}, index=s.index)
+    table = frame.pivot_table(index="year", columns="week", values="v", aggfunc="last")
+    norm_table = table.shift(1).rolling(years, min_periods=years).mean()
+    norm = norm_table.stack().rename("norm")
+    keyed = frame.join(norm, on=["year", "week"])
+    gap = 100.0 * (keyed["v"] / keyed["norm"] - 1.0)
+    return gap.rename(weekly.name)
+
+
+def trend_gap(monthly: pd.Series, *, window: int = 36, lag_days: int = 42) -> pd.Series:
+    """Percentage gap of a monthly series from its trailing log-linear trend, weekly.
+
+    For each month the trend is fitted on the previous ``window`` months only
+    and extrapolated one month.  The value is treated as known ``lag_days``
+    after the month ends (US industrial production is released mid-month for
+    the month before), then carried forward to Friday weeks.
+    """
+    y = np.log(monthly.dropna().astype(float))
+    t = np.arange(len(y), dtype=float)
+    out = np.full(len(y), np.nan)
+    for i in range(window, len(y)):
+        b, a = np.polyfit(t[i - window:i], y.to_numpy()[i - window:i], 1)
+        out[i] = 100.0 * (y.iloc[i] - (a + b * t[i]))
+    months = y.index if isinstance(y.index, pd.PeriodIndex) else y.index.to_period("M")
+    idx = months.to_timestamp(how="end").normalize() + pd.Timedelta(days=lag_days)
+    gap = pd.Series(out, index=idx).dropna()
+    weekly = gap.resample("W-FRI").last().ffill()
+    return weekly.rename(monthly.name)
+
+
+def extension_panel(*, max_age: float | None = None) -> pd.DataFrame:
+    """The weekly spread panel plus the demand states of docs/dr-extends-bouchouev.md.
+
+    ``d_padd2``     PADD 2 refinery crude input, % gap from its seasonal norm (primary)
+    ``d_us_ref``    US refinery crude input, same construction
+    ``d_products``  US total products supplied, same construction
+    ``d_ip``        US industrial production, % gap from trailing trend, lagged for release
+    """
+    wk = spread_panel(max_age=max_age)
+    extra = {
+        "d_padd2": seasonal_gap(eia.weekly("padd2_refinery_input", max_age=max_age)),
+        "d_us_ref": seasonal_gap(eia.weekly("us_refinery_input", max_age=max_age)),
+        "d_products": seasonal_gap(eia.weekly("us_products_supplied", max_age=max_age)),
+        "d_ip": trend_gap(fred.series("INDPRO", max_age=max_age)),
+    }
+    for name, s in extra.items():
+        wk[name] = s.reindex(wk.index, method="ffill", limit=6)
+    return wk
 
 
 @dataclass

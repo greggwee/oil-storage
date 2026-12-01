@@ -13,6 +13,10 @@ on data through 2026:
 3. **The two combined.** A two-boundary version of the structural model contains
    Bouchouev's squeeze model as a special case. Feeding its implied inventory
    dynamics back into his model is then tested for out-of-sample accuracy.
+4. **Bouchouev first.** The same question turned around: start from his model
+   and add the Dvir–Rogoff insights that survived the audit one at a time,
+   keeping each only if it improves out-of-sample accuracy. The tests and pass/fail
+   rules were written down before any results were seen.
 
 - Dvir, E. and K. Rogoff (2009), *Three Epochs of Oil*, NBER WP 14927.
 - Dvir, E. and K. Rogoff (2014), *Demand effects and speculation in oil markets:
@@ -43,6 +47,9 @@ python scripts/run_spread_inventory.py
 python scripts/run_integrated.py
 ```
 ```bash
+python scripts/run_extensions.py
+```
+```bash
 python -m pytest tests/ -q
 ```
 
@@ -51,7 +58,7 @@ scripts need a futures curve: the cached `outputs/cl_curve_daily.csv` (written
 by notebook 05) or a Databento pull, which needs `DATABENTO_API_KEY` in `.env`.
 Every other input is a keyless public download.
 
-**Four documents, in reading order:**
+**Five documents, in reading order:**
 
 1. [notebooks/01_theory_and_algorithm.ipynb](notebooks/01_theory_and_algorithm.ipynb)
    — the model, the mechanism, and what each estimator computes.
@@ -61,6 +68,8 @@ Every other input is a keyless public download.
    assumptions against Bouchouev's *Virtual Barrels*.
 4. [docs/integrated-model.md](docs/integrated-model.md) — the two frameworks
    combined, what that predicts, and how it fares against the data.
+5. [docs/dr-extends-bouchouev.md](docs/dr-extends-bouchouev.md) — Bouchouev's
+   model as the baseline, and which Dvir–Rogoff insights improve it.
 
 ---
 
@@ -277,6 +286,29 @@ illustrative and the capacity series is a stand-in.
 
 ---
 
+## Bouchouev first: what Dvir–Rogoff adds
+
+The integrated model nests Bouchouev inside Dvir–Rogoff. This step turns the
+question around. Bouchouev's eq. (3.12) prices the spread off a forecast of
+inventories, and it holds for any forecast, so each Dvir–Rogoff insight enters as a
+better inventory forecast. The tests and pass/fail rules were written down before
+anything was run. Fitted on 2011–2018, scored on 2019–2022, four-week horizon:
+
+| Dvir–Rogoff insight added to Bouchouev | out-of-sample R² | verdict |
+|---|---|---|
+| none (Bouchouev's one-factor model) | 0.252 | baseline |
+| supply rigidity: persistent flows | 0.326 | robust gain (integrated-model race) |
+| + demand state (Midwest refinery runs) | 0.345 | **not supported**: weak mechanism, gain not distinguishable from zero |
+| + volatility regimes | 0.316 | **not supported**: no mechanism, slightly worse |
+| *exploratory:* + income cycle (industrial production) | 0.364 | gain clears zero after a multiple-comparison correction, but rests on 2021–22 and was found after the fact |
+
+So of the Dvir–Rogoff insights that survived the audit, supply rigidity is still
+the only one that robustly improves Bouchouev's model. The macro income cycle is
+the lead worth confirming on fresh data. A linear model in level and flow (0.396)
+remains the benchmark to beat.
+
+---
+
 ## Data and APIs
 
 **No API is needed.** FRED, EIA and Our World in Data serve everything keyless.
@@ -310,6 +342,7 @@ vendor's side; quarterly requests do not.
 | US refiner acquisition cost, imported | EIA `R1300____3` | 1974-01 → |
 | US total petroleum stocks | EIA `MTTSTUS1` | 1956-01 → |
 | Cushing crude stocks, weekly | EIA `W_EPC0_SAX_YCUOK_MBBL` | 2004-04 → |
+| PADD 2 and US refinery crude input; US products supplied, weekly | EIA `WCRRIP22`, `WCRRIUS2`, `WRPUPUS2` | 1982–1992 → |
 | spot WTI monthly | FRED `WTISPLC` | 1946-01 → |
 | WTI futures curve, front contracts | Databento `GLBX.MDP3` | 2010-06 → |
 | PADD 2 and US commercial crude stocks, weekly (Bouchouev's other regions; wired in, not used by the scripts) | EIA `WCESTP21`, `WCESTUS1` | 1982–1990 → |
@@ -335,12 +368,14 @@ oilstorage/
     storage.py           the 2x2 model, optional second boundary, model-implied spreads
     simulate.py          impulse responses, volatility paths, dispersion, implied curve
     squeeze.py           Bouchouev's squeeze model: one- and two-factor, estimation
+    extensions.py        Dvir-Rogoff insights as inventory forecasts for the squeeze model
 notebooks/               01 theory · 02 epochs · 03 cointegration · 04 model · 05 futures
                          · 06 integrated model
 scripts/                 run_epochs · run_cointegration · run_model · run_spread_inventory
-                         · run_integrated
+                         · run_integrated · run_extensions
 docs/                    replication-audit · comparison-bouchouev · integrated-model
-tests/                   80 tests, including replication checks on the papers' windows
+                         · dr-extends-bouchouev
+tests/                   89 tests, including replication checks on the papers' windows
 ```
 
 ---

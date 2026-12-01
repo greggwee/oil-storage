@@ -71,6 +71,11 @@ WEEKLY_SERIES = {
     "cushing_stocks": "W_EPC0_SAX_YCUOK_MBBL",   # kbbl, weekly from 2004-04
     "padd2_stocks": "WCESTP21",                  # kbbl, weekly from 1990
     "us_stocks_ex_spr": "WCESTUS1",              # kbbl, weekly from 1982
+    # Demand for crude, for docs/dr-extends-bouchouev.md.  PADD 2 (Midwest)
+    # refineries draw on Cushing directly.
+    "padd2_refinery_input": "WCRRIP22",          # kbbl/d, weekly from 1992
+    "us_refinery_input": "WCRRIUS2",             # kbbl/d, weekly from 1982
+    "us_products_supplied": "WRPUPUS2",          # kbbl/d, weekly from 1990
 }
 
 
