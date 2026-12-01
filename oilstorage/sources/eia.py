@@ -62,6 +62,40 @@ def _read_dnav(series: str, *, max_age: float | None = None) -> pd.Series:
     return out
 
 
+#: Weekly series, served from ``hist_xls/<series>w.xls``.  Cushing is the
+#: delivery point of the WTI contract, which is why Bouchouev uses it to test
+#: the storage theory (*Virtual Barrels*, sec. 3.4): the inventory sits where
+#: the price is formed.
+WEEKLY_URL = "https://www.eia.gov/dnav/pet/hist_xls/{series}w.xls"
+WEEKLY_SERIES = {
+    "cushing_stocks": "W_EPC0_SAX_YCUOK_MBBL",   # kbbl, weekly from 2004-04
+    "padd2_stocks": "WCESTP21",                  # kbbl, weekly from 1990
+    "us_stocks_ex_spr": "WCESTUS1",              # kbbl, weekly from 1982
+}
+
+
+def weekly(name: str, *, max_age: float | None = None) -> pd.Series:
+    """One of :data:`WEEKLY_SERIES`, indexed by the report's week-ending date."""
+    if name not in WEEKLY_SERIES:
+        raise KeyError(f"unknown series {name!r}; known: {sorted(WEEKLY_SERIES)}")
+    code = WEEKLY_SERIES[name]
+    path = fetch(WEEKLY_URL.format(series=code), suffix=f"_{code}_w.xls", max_age=max_age)
+    xl = pd.ExcelFile(path)
+    sheet = next((x for x in xl.sheet_names if x.lower().startswith("data")), xl.sheet_names[-1])
+    df = xl.parse(sheet, header=2)
+    date_col, value_col = df.columns[0], df.columns[1]
+    out = (
+        df.assign(**{date_col: pd.to_datetime(df[date_col])})
+        .set_index(date_col)[value_col]
+        .apply(pd.to_numeric, errors="coerce")
+        .dropna()
+    )
+    out.name = name
+    out.attrs["long_name"] = str(value_col)
+    out.attrs["source"] = f"EIA Petroleum Navigator series {code} (weekly)"
+    return out
+
+
 def dnav(name: str, *, max_age: float | None = None) -> pd.Series:
     """Fetch one of :data:`DNAV_SERIES` by friendly name."""
     if name not in DNAV_SERIES:

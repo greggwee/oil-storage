@@ -28,6 +28,10 @@ before any replication output. The companion notebooks do the actual runs:
 | `04_storage_model` | solves the 2×2 model, reproduces Figures 1, 2, 6, 8 |
 | `05_futures_curve` | extension: the no-arbitrage condition in NYMEX WTI futures |
 
+`docs/replication-audit.md` records how each result was checked against the
+papers, and where the papers themselves do not hold up. Read it alongside
+sections 6-8 below.
+
 **The two papers.**
 
 - Dvir, E. and K. Rogoff (2009), *Three Epochs of Oil*, NBER WP 14927.
@@ -316,32 +320,27 @@ pd.DataFrame(rows)
 """)
 
 md(r"""
-### A replication finding worth flagging
+### Two things to know before reading the model results
 
-Look at `x_steady_state` above. In the two **growth** cells it is zero: at the
-published calibration ($C=0.02$, $\beta=0.97$, $\sigma_\nu=0.02$, $\gamma=2$)
-the deterministic steady state sits *below* the stockout threshold $a^*$, so
-storage is inactive there.
+**The two papers use different parameters.** DR2014's footnote 8 gives the
+values printed above. DR2009's footnote 28 gives others - capacity $1.3$, shock
+standard deviation $0.01$ - and DR2009's figures are drawn with values that
+differ again from that footnote: they imply demand elasticity $-0.5$ where the
+footnote says $-0.2$, persistence $0.45$ where it says $0.5$, and a shock of
+$0.09$, nine standard deviations at the stated $0.01$. `config.DR2009_FIGURES`
+holds the values the figures imply; use it to reproduce DR2009's Section 5 and
+`config.BASELINE` for DR2014.
 
-This is a property of the published parameters, not a bug, and the arithmetic is
-simple. In any steady state effective availability is constant, so the expected
-price is flat and the only reason to store is the **convexity** of
-$p(a)=a^{-\gamma}$, worth about $e^{\gamma^2\sigma^2/2}-1$. With
-$\sigma_\nu=0.02$ and $\gamma=2$ that is 0.08%, against a carry cost of roughly
-$(1-\beta) + C \approx 5\%$. Storage cannot pay. In the `ar1` cells
-$\sigma_\varepsilon = 0.1$ makes the convexity term 2%, and combined with the
-self-reinforcing fixed point (storage raises availability, which makes storage
-more attractive) they sustain positive stocks.
-
-Two consequences for how the results below should be read:
-
-- The **sign** results (§3, Figure 2, the IRFs) are evaluated where storage is
-  active, and are robust. The simulation helpers detect a stockout steady state
-  and start just inside the storage region, flagging it as
-  `started_off_steady_state`.
-- DR2009's *quantitative* claim — storage roughly doubles post-shock volatility
-  — is sensitive to this, and notebook 04 reports where in parameter space it
-  holds.
+**Zero storage in the steady state is normal, not a defect.** Look at
+`x_steady_state` above: it is zero in three cells. In any steady state effective
+availability is constant, so expected prices are flat and the only motive to
+store is the convexity of $p(a)=a^{-\gamma}$, worth about
+$e^{\gamma^2\sigma^2/2}-1$. With $\sigma_\nu=0.02$ and $\gamma=2$ that is 0.08%,
+against a carry cost of roughly $(1-\beta) + C \approx 5\%$. The paper's own
+simulations start from exactly this position - its Figures 5c and 6c begin at
+zero storage - and the mechanism works from there: after a growth shock under
+restricted supply the price is expected to keep rising, and storage turns
+positive from zero. Notebook 04 reproduces that path against the paper's figure.
 """)
 
 md(r"""
@@ -400,6 +399,23 @@ modification is for — a decision that does not presuppose I(0) or I(1) — wit
 relying on a lookup table, and we report a rejection only when the statistic
 clears its critical value under *both* nulls. This is a touch more conservative
 than the paper.
+
+**The weakness that matters: this statistic is not robust to a change in
+volatility.** $K(\tau)$ compares the *scale* of partial sums either side of the
+split, and nothing normalises each side by its own innovation variance. A pure
+variance break therefore moves $K$ with no change in persistence at all
+(Cavaliere & Taylor 2008), and every critical value above assumes constant
+variance. That is a serious problem here, because the same paper documents large
+volatility breaks in this series, and runs the test on the price *level*, where
+the innovation standard deviation falls about seventeen-fold between 1861-1878
+and 1935-1972.
+
+`hlt.wild_bootstrap` gives p-values that hold persistence fixed while preserving
+whatever volatility pattern the data have: each innovation is multiplied by an
+independent $\pm 1$, which keeps its size and date and destroys only its sign.
+On the paper's windows a unit root throughout is then **not rejected** (p between
+0.2 and 0.5). Notebook 02 shows the numbers. The volatility epochs are solid;
+the persistence epochs are not.
 """)
 
 code(r"""
@@ -458,10 +474,23 @@ DR2009 hit the exact case Bai & Perron warn about (2003, pp. 15–16). This seri
 **first and last** regimes look alike — both high-volatility — which robs the
 standard sequential rule (stop at the first insignificant $\sup F(l{+}1|l)$) of
 power. The recommended fix, which DR2009 adopt, is to take the number of breaks
-from the **last significant** statistic. In the replication the standard rule
-finds 0 breaks and the last-significant rule finds 3; the second is right, and
-notebook 02 shows both so you can see the disagreement rather than take it on
-trust.
+from the **last significant** statistic. On the paper's window the standard rule
+stops at 1 break and the last-significant rule finds 3, exactly as the paper
+reports; notebook 02 shows both.
+
+### Four settings the paper does not state
+
+Reproducing Table 3 needs four choices, each recoverable from the paper's own
+numbers:
+
+- growth is a **log** difference (Table 1 matches logs to three decimals);
+- trimming is **10%**, not the common 15% - the first regime has 16 observations
+  out of 146, and a 15% trim imposes a 22-observation minimum that makes a break
+  at 1878 *infeasible*, so the search parks the break at the constraint instead;
+- a break date is the **last** observation of a regime;
+- $\sup F(l{+}1|l)$ is computed **inside each segment with that segment's own
+  variance**, not with the pooled variance - pooling halves $\sup F(3|2)$ here,
+  because a quiet segment sits between volatile ones.
 
 **Critical values** are again simulated under the no-break null for the actual
 $T$ and trimming, and break-date confidence intervals come from simulating Bai's
@@ -477,10 +506,10 @@ vol = baiperron.volatility(price)
 print(f"volatility series: {len(vol)} obs, {vol.index.min()}-{vol.index.max()}")
 print(f"AR(1) coefficients (const, lag): {np.round(vol.attrs['ar_coefficients'], 4)}")
 
-parts = baiperron.global_breaks(vol, 4, trim=0.15)
-print("\nglobally optimal partitions (break dates = start of the new regime):")
+parts = baiperron.global_breaks(vol, 4)        # 10% trimming by default
+print("\nglobally optimal partitions (break date = last year of the old regime):")
 for m, (pos, ssr) in sorted(parts.items()):
-    dates = [vol.index[min(p + 1, len(vol) - 1)] for p in pos]
+    dates = [int(vol.index[p]) for p in pos]
     print(f"  m={m}  SSR={ssr:8.4f}  breaks at {dates}")
 print("\nDR2009 (through 2008) report 1878, 1934, 1972.")
 """)
@@ -516,12 +545,32 @@ for the rank test monthly means are removed first (adding the grand mean back so
 levels are unchanged); the VECM estimates carry `seasons=12` directly, which is
 what the reported coefficients depend on.
 
-**The variable that needs care.** Availability is the model's state variable,
-$A_t = X_{t-1} + Z_t$ — carry-in stocks *plus* current production. So `storage`
-and `availability` share the stocks series at adjacent dates. That is the
-model's accounting identity, not a data error; the vector is informative because
-the identity pins down a *level* relationship that the two state variables and
-the price must jointly satisfy.
+**The identity inside this regression — read before interpreting anything.**
+Availability is *constructed* as $A_t = X_{t-1} + Z_t$, carry-in stocks plus
+current production, and storage is $X_t$. So
+
+$$A_t - X_t \equiv \text{apparent use}_t$$
+
+by identity. Two of the four variables differ by consumption, which means
+"storage, availability, income and price are cointegrated" is the same statement
+as "apparent use is cointegrated with income and price" — a long-run demand
+function. No storage arbitrage is needed to produce it.
+
+When the estimate is that identity vector, $g_2 = -1$ and $g_3$, $g_4$ are the
+income and price terms of the use relation. The paper's Period I $g_2$ is
+$-0.97$ (s.e. 0.05). Its Period II $g_2$ is $-2.60$, where its own trace test
+points to two vectors. On our data an LR test does not reject the identity
+restriction in Period II but does reject it on the 1956-72 Period I window, so
+not every estimate is the bare identity (notebook 03). The paper's unexplained
+Period II income sign is what a demand relation predicts, and its price sign is
+what a downward-sloping demand curve predicts.
+
+The model agrees. $P = ((A-X)/Y)^{-\gamma}$ holds exactly in every regime, so
+given availability and income, storage and price are tied by the demand curve
+alone; run on model-simulated data, this regression does not return the
+regime-dependent signs in §4.2. Notebook 03 shows both checks. This is the same
+identity Bouchouev flags (*Virtual Barrels*, eq. 3.2) as "an accounting identity;
+it does not represent any model or assumption".
 """)
 
 code(r"""
@@ -560,13 +609,16 @@ Four things to hold onto when looking at notebooks 02–05.
    say this themselves, and the confidence intervals are wide — ±15 years on the
    first volatility break. Do not hang a historical narrative on a single year.
 
-2. **The deflator is not the paper's.** BP/EI deflate with the GDP deflator; we
-   use CPI, so real *levels* differ somewhat from DR2009's printed table. Both
-   break tests run on log growth and are insensitive to this.
+2. **The data match the paper's.** Deflated by CPI and expressed in 2007
+   dollars, the series reproduces DR2009's Table 1 to the first decimal (epoch
+   means 50.7, 17.1, 44.1 against 50.9, 17.2, 44.3), so differences in results
+   come from method, not data.
 
-3. **Cointegration is not causation.** The paper is explicit: causality runs in
-   both directions in a storage model. A positive inventory–price relationship
-   is evidence about an equilibrium, not about speculators driving prices.
+3. **Cointegration is not causation — and here it is partly an identity.** The
+   paper is explicit that causality runs both ways. Beyond that, the
+   four-variable relation contains `storage = availability - use` by
+   construction (§8), so its coefficients describe a use relation rather than
+   storage behaviour.
 
 4. **Unconditional and conditional volatility are different claims.** Storage
    lowers the *unconditional* variance of price in every cell of the 2×2 —

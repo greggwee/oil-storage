@@ -50,8 +50,61 @@ __all__ = [
     "Panel",
     "annual_prices",
     "monthly_panel",
+    "spread_panel",
     "describe_sources",
 ]
+
+#: The window of the cached Databento curve (see notebook 05).
+CURVE_START, CURVE_END = "2010-06-06", "2026-11-01"
+
+
+def spread_panel(*, max_age: float | None = None) -> pd.DataFrame:
+    """Weekly WTI time spreads against Cushing inventories.
+
+    This is the panel for everything done in *spread space*, where the
+    accounting identity inside the levels regression cannot operate.  Columns:
+
+    ``spread``         M1 - M2 in $/bbl, positive in backwardation
+    ``spread23``       M2 - M3, when the third contract is available
+    ``m1``             front-month price
+    ``stocks``         Cushing crude stocks, million barrels
+    ``util``           stocks over their *expanding* maximum -- the most Cushing
+                       has ever held, a lower bound on capacity (preferred proxy)
+    ``util_trailing``  stocks over their trailing five-year maximum
+    ``spread_pct``     spread / m1
+
+    Bouchouev scales inventories by Cushing's working storage capacity, which is
+    not wired in; ``util`` stands in for it.  The trailing version shrinks when
+    stocks stay low for years and then misreads low inventories as mid-range,
+    which is why the two disagree after 2022.
+
+    The futures curve is read from ``outputs/cl_curve_daily.csv`` when notebook
+    05 has written it, and otherwise from the cached Databento pull.
+    """
+    from .config import OUTPUTS
+
+    cached = OUTPUTS / "cl_curve_daily.csv"
+    if cached.exists():
+        curve = pd.read_csv(cached, index_col=0, parse_dates=True)
+    else:
+        from .sources import databento_src
+
+        curve = databento_src.curve(CURVE_START, CURVE_END, ranks=3)
+    stocks = (eia.weekly("cushing_stocks", max_age=max_age) / 1e3).rename("stocks")
+    weekly_stocks = stocks.resample("W-FRI").last().dropna()
+
+    cols = [
+        (curve["M1"] - curve["M2"]).rename("spread").resample("W-FRI").last(),
+        curve["M1"].resample("W-FRI").last().rename("m1"),
+        weekly_stocks,
+    ]
+    if "M3" in curve:
+        cols.append((curve["M2"] - curve["M3"]).rename("spread23").resample("W-FRI").last())
+    wk = pd.concat(cols, axis=1).dropna()
+    wk["util"] = wk["stocks"] / weekly_stocks.cummax().reindex(wk.index)
+    wk["util_trailing"] = wk["stocks"] / wk["stocks"].rolling(260, min_periods=52).max()
+    wk["spread_pct"] = wk["spread"] / wk["m1"]
+    return wk.dropna()
 
 
 @dataclass
@@ -127,15 +180,15 @@ def annual_prices(*, base_year: int | None = None, max_age: float | None = None)
             "deflator",
             "Minneapolis Fed long US CPI (1967=100), live CPI-U from 1913",
             f"{int(out.index[0])} -> {int(out.index[-1])}",
-            "US GDP deflator / CPI as used by BP-EI",
-            degraded=True,
+            "US CPI, as in the BP/EI real series",
+            degraded=False,
         ),
     ]
     notes = [
         f"real price quoted in {df.attrs.get('base_year')} dollars",
-        "BP/EI deflate with the GDP deflator; we use CPI, so real *levels* can "
-        "differ a little from DR2009's printed table. The break tests run on "
-        "log growth and are insensitive to this.",
+        "deflated by US CPI. In 2007 dollars on 1861-2008 this series "
+        "reproduces DR2009's Table 1 to the first decimal (epoch means 50.7, "
+        "17.1, 44.1 against 50.9, 17.2, 44.3), so the data match the paper's.",
     ]
     if extended:
         notes.append(

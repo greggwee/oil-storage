@@ -158,8 +158,11 @@ def test_only_growth_restricted_accumulates_after_a_shock(solutions):
         ir = impulse_response(sol, T=20, reps=3000, seed=42)
         directions[key] = ir.storage_direction()
     assert "accumulates" in directions[("growth", "restricted")]
+    # From the steady state the other three either release stocks or, where the
+    # steady state is a stockout, have nothing to release.  None accumulates.
     for key in [("ar1", "flexible"), ("ar1", "restricted"), ("growth", "flexible")]:
-        assert "releases" in directions[key], f"{key}: {directions[key]}"
+        assert "accumulates" not in directions[key], f"{key}: {directions[key]}"
+    assert "releases" in directions[("ar1", "flexible")]
 
 
 def test_only_growth_restricted_amplifies_post_shock_volatility(solutions):

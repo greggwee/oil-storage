@@ -1,180 +1,321 @@
-# Dvir & Rogoff on oil prices and storage — replicated on current data
+# Storage models of oil prices: replication, audit and extension
 
-A working replication of both Dvir–Rogoff oil papers, with the samples extended
-from 2008/2011 to **2026**, plus the structural model solved from scratch.
+Two ways to model how inventories shape oil prices, tested against each other
+on data through 2026:
+
+1. **Dvir & Rogoff's competitive-storage model.** Replicated from scratch (the
+   structural solver and both papers' empirical tests), checked against the
+   papers' published numbers, extended from 2008/2011 to **2026**, and audited
+   for whether its conclusions hold.
+2. **Bouchouev's practitioner model.** It models the same question differently:
+   the futures spread against storage-capacity utilisation, with a squeeze at each
+   storage boundary. Its empirical claims are tested on WTI and Cushing data.
+3. **The two combined.** A two-boundary version of the structural model contains
+   Bouchouev's squeeze model as a special case. Feeding its implied inventory
+   dynamics back into his model is then tested for out-of-sample accuracy.
 
 - Dvir, E. and K. Rogoff (2009), *Three Epochs of Oil*, NBER WP 14927.
 - Dvir, E. and K. Rogoff (2014), *Demand effects and speculation in oil markets:
   Theory and evidence*, **J. Int. Money and Finance** 42, 113–128.
+- Bouchouev, I. (2023), *Virtual Barrels: Quantitative Trading in the Oil
+  Market*, Springer.
 
-**It runs end to end with no API keys.** FRED, EIA and Our World in Data all
-serve the needed series without authentication. One free key (EIA) and one
-Bloomberg export would restore the last two gaps — see
-[What the data gaps are](#what-the-data-gaps-are).
+The replication of both papers runs end to end with no API keys. The
+Bouchouev and integrated-model parts also need a WTI futures curve, which comes
+from Databento and is not redistributed here.
 
 ```bash
 pip install -r requirements.txt
-
-python scripts/run_epochs.py          # DR2009: persistence + volatility breaks
-python scripts/run_cointegration.py   # DR2014: Johansen rank + VECM signs
-python scripts/run_model.py           # solve the 2x2 model, reproduce Figs 1,2,6,8
-python -c "from oilstorage import build; print(build.describe_sources())"
+```
+```bash
+python scripts/run_epochs.py
+```
+```bash
+python scripts/run_cointegration.py
+```
+```bash
+python scripts/run_model.py
+```
+```bash
+python scripts/run_spread_inventory.py
+```
+```bash
+python scripts/run_integrated.py
+```
+```bash
+python -m pytest tests/ -q
 ```
 
----
+Run them from the repo root; the scripts find the package themselves. The spread
+scripts need a futures curve: the cached `outputs/cl_curve_daily.csv` (written
+by notebook 05) or a Databento pull, which needs `DATABENTO_API_KEY` in `.env`.
+Every other input is a keyless public download.
 
-## What the papers claim, and what came out
+**Four documents, in reading order:**
 
-### DR2009 — breaks in the real price, 1861 → 2026
-
-| | DR2009 (to 2008) | this run (to 2026) |
-|---|---|---|
-| persistence break, early sample | 1877, I(1)→I(0) | **1882**, I(1)→I(0), CI (1879, 1885) |
-| persistence break, late sample | 1972, I(0)→I(1) | **1974**, I(0)→I(1), CI (1969, 1979) |
-| volatility breaks | 1878, 1934, 1972 | **1889, 1935, 1973** |
-| segment volatility | 0.381 / 0.195 / 0.061 / 0.221 | **0.296 / 0.202 / 0.063 / 0.232** |
-| breaks chosen by sequential / last-significant / BIC | — | **3 / 3 / 2** |
-
-The four-epoch structure survives. Segment volatilities for epochs II–IV come out
-within a few thousandths of the paper, and both of Bai–Perron's sequential rules
-agree on three breaks (so this replication does *not* need the tie-breaking rule
-DR2009 had to invoke — see note 7 below).
-
-DR2009's central comparison also holds up, and more cleanly than one might
-expect after eighteen more years:
-
-| epoch | years | mean price | price sd | mean abs growth | sd abs growth |
-|---|---|---|---|---|---|
-| I | 1861–1877 | 81.2 | 40.3 | 0.459 | 0.416 |
-| II | 1878–1933 | 31.0 | 8.6 | 0.193 | 0.147 |
-| III | 1934–1971 | 22.3 | 3.3 | 0.072 | 0.103 |
-| IV | 1972–2026 | 79.7 | 38.3 | 0.249 | 0.320 |
-
-Epochs I and IV remain close to each other on every measure and far from II and
-III. **No fifth break appears** — neither shale, nor 2020, nor 2022 registers as
-a change in volatility *regime* on annual data, and the modern epoch still sits
-near early-twentieth-century volatility rather than the pre-1878 peak, which is
-exactly what DR2009 concluded.
-
-### DR2014 — the inventory–price sign flip
-
-The sharp prediction: inventories and price move **apart** when supply is
-flexible and **together** when it is restricted.
-
-| | sample | `g_availability` | `g_price` | inventory–price | model says | match |
-|---|---|---|---|---|---|---|
-| Period I (flexible) | 1956–1972 | −1.03 (t = −24) | +0.002 (t = 0.02) | negative | negative | sign only |
-| Period II (restricted) | 1975–2026 | −1.99 (t = −3.2) | **−0.55 (t = −4.8)** | **positive** | positive | **yes** |
-
-Sign convention: the relation is `g's_t = 0`, so a *negative* coefficient means a
-*positive* long-run relationship with storage.
-
-- **Period II confirms the paper and strengthens it.** The price coefficient is
-  correctly signed and strongly significant. Availability matches too, and so
-  does income — DR2014's one sign failure (their `g_3`) does not reappear.
-  Caveat: our Period II uses US industrial production and US petroleum stocks,
-  not OECD+6 GDP and OECD stocks. DR2014 blamed their anomaly partly on
-  measurement error in the OECD aggregates, so this is suggestive of that — but
-  it is a different specification, not a correction of theirs.
-- **Period I has the right sign and no precision.** Availability lands at −1.03
-  against the paper's −0.97, but the price coefficient is indistinguishable from
-  zero. With 203 months instead of 502 and spot WTI standing in for the CRB
-  Texas/Oklahoma composite, that is what one should expect. Honest summary: this
-  **confirms Period II and cannot discriminate in Period I**. The EIA key fixes it.
-
-### The model — one cell out of four
-
-| cell | storage after a +3σ income shock | post-shock volatility |
-|---|---|---|
-| stationary demand, flexible supply | releases | damped |
-| stationary demand, restricted supply | releases | damped |
-| growth shocks, flexible supply | releases | damped |
-| **growth shocks, restricted supply** | **accumulates** | **amplified (~1.6×)** |
-
-Storage flips from stabilising to destabilising in exactly one configuration:
-persistent growth shocks meeting a supply side that will not accommodate them —
-the configuration DR2009's narrative assigns to 1861–1877 and to the post-1973
-era. DR2009 report "roughly double"; we get ~1.6× at the published calibration.
+1. [notebooks/01_theory_and_algorithm.ipynb](notebooks/01_theory_and_algorithm.ipynb)
+   — the model, the mechanism, and what each estimator computes.
+2. [docs/replication-audit.md](docs/replication-audit.md) — what was checked
+   against the papers, what replicates, and where the papers do not hold up.
+3. [docs/comparison-bouchouev.md](docs/comparison-bouchouev.md) — the model's
+   assumptions against Bouchouev's *Virtual Barrels*.
+4. [docs/integrated-model.md](docs/integrated-model.md) — the two frameworks
+   combined, what that predicts, and how it fares against the data.
 
 ---
 
-## What the data gaps are
+## The short version
 
-**Answering the question directly: you need no API at all to run this.** Three
-things would improve it, in priority order.
+**The replication is accurate.** On the papers' own windows the data, the
+volatility-break tests, the mean persistence statistics and the model's
+simulated paths reproduce the published numbers, mostly to two or three
+significant figures.
 
-### 1. A free EIA API key — the one worth getting
+**Three of the papers' conclusions do not survive scrutiny**, and one is
+qualified:
 
-Register at <https://www.eia.gov/opendata/register.php> (30 seconds), then put
-`EIA_API_KEY=...` in `.env`. This unlocks:
-
-| series | why it matters |
+| Claim | Verdict |
 |---|---|
-| US monthly crude stocks, 1920–2004 | **Restores DR2014 Period I to the paper's 1931–1972 sample.** This is the binding constraint on the one weak result above. EIA's keyless spreadsheet feed now starts only in 2005. |
-| World crude production, monthly 1973+ | Makes Period II global rather than US-measure, as in the paper. |
-| OECD petroleum stocks, monthly | Ditto, for the storage variable. |
+| Oil price *volatility* moved through four regimes, with breaks near 1878, 1934, 1972 | **Holds**, and is unchanged by eighteen more years of data |
+| Price *persistence* changed at 1877 and 1972 | **Not supported.** The test is not robust to the volatility breaks; a unit root throughout is not rejected |
+| Inventories, availability, income and price are cointegrated, with a price sign that flips across supply regimes | **Not evidence about storage.** Two of the four variables are linked by an accounting identity, so the system is cointegrated whenever oil use moves with income and price, whatever storage does |
+| Storage roughly doubles post-shock volatility when growth shocks meet restricted supply | **Direction holds, size does not.** True dispersion rises 5–40%; a large part of the "doubling" is a measurement artifact |
 
-### 2. Bloomberg — two series with no free equivalent
+The model's qualitative result — storage amplifies in exactly one of four
+demand/supply configurations — is confirmed.
 
-`oilstorage.sources.bloomberg.requests_table()` prints the full pull list with
-tickers and reasons. The two that matter:
+---
 
-| series | suggested ticker | why Bloomberg |
+## DR2009 — epochs in the real price
+
+### Replication check, paper's window (1861–2008)
+
+| | Paper | This repo |
 |---|---|---|
-| **OECD+6 monthly GDP index** | `OEG6GDP Index` (verify in SECF/FLDS) | DR2014's Period II income variable, constant 2005 PPP, covering OECD plus Brazil, China, India, Indonesia, Russia, South Africa. **The OECD discontinued the monthly indicator**, so no live free feed exists. We substitute US industrial production; `--income igrea` uses Kilian's global activity index instead. |
-| OECD total oil stocks (IEA OMR) | `OECDTOTL Index` | DR2014 use OECD petroleum stocks monthly from 1988/1. EIA's free API carries OECD commercial stocks only from 1997. |
+| mean price by epoch, 2007 $ | 50.9 / 17.2 / 44.3 | 50.7 / 17.1 / 44.1 |
+| mean abs. log growth | .390 / .142 / .215 | .390 / .142 / .216 |
+| volatility breaks | 1878, 1934, 1972 | 1878, 1934, 1972 |
+| regime volatility | .381 .195 .061 .221 | .381 .196 .065 .221 |
+| supF(k\|0) | 22.70 14.61 15.97 | 23.01 14.73 15.84 |
+| supF(l+1\|l) | 6.39 32.07 3.30 | 6.32 30.86 3.11 |
+| breaks chosen: sequential / BIC / LWZ | 1 / 3 / 1 | 1 / 3 / 1 |
+| persistence, early window: MSR / MER / MXR | 125.5 / 261.8 / 559.8 | 124.4 / 257.1 / 522.5 |
+| persistence, late window: MS | 35.60 | 36.18 |
 
-Nice to have: the **CRB Texas/Oklahoma crude composite, 1931–1958**, DR2014's
-Period I price. Not online anywhere free; the Commodity Research Bureau
-yearbooks are the original source. We substitute spot WTI (1946+).
+Not reproduced: the late-window ME and MX (41.1 and 90.6 against 146.4 and
+320.6). Both are set by a single split date, and the paper's two values are
+inconsistent with its own formula.
 
-To use an export, save it as `data/external/bloomberg/<name>.csv` in plain
-`date,value` form — what `=BDH()` writes — and `oilstorage.build` picks it up
-automatically in preference to the substitute. Ticker symbols above should be
-verified on the Terminal; they are starting points, not confirmed identifiers.
+### Updated to 2026
 
-### 3. Databento — already wired up
+| regime | years | mean volatility | t |
+|---|---|---|---|
+| I | 1863–1879 | 0.373 | 9.4 |
+| II | 1880–1934 | 0.194 | 8.8 |
+| III | 1935–1972 | 0.063 | 2.4 |
+| IV | 1973–2026 | 0.232 | 10.5 |
 
-Your key is in `.env` and working. Used by **notebook 05** for a NYMEX WTI
-futures-curve analysis that goes beyond both papers: the model's interior
-equilibrium `P_t = βE[P_{t+1}] − C` *is* a statement about the calendar spread,
-so a stockout — the binding non-negativity constraint — becomes directly
-observable as backwardation steeper than the cost of carry. DR2014 could only
-test long-run sign predictions on monthly inventory data; the curve lets us
-check the period-by-period arbitrage condition itself.
+Breaks at **1879, 1934, 1972** — the paper's dates, one year apart on the first.
+No fifth break: neither shale, nor 2020, nor 2022 registers as a change in
+volatility regime on annual data, and the modern regime still sits near
+early-twentieth-century volatility rather than the pre-1879 level.
 
-The notebook pulls two calendar-ranked contracts (`CL.c.0`, `CL.c.1`) over
-2010-06 → 2026-10, 5,093 daily bars, for about **$0.10**; the three-rank version
-quotes at $0.15. `db.cost(...)` quotes any request before it runs, and
-everything is cached under `data/raw`, so re-runs are free. Expect **several
-minutes per contract rank** on the first pull — each rank is a separate request
-and Databento is slow to assemble a 16-year daily range.
+### The persistence result does not hold up
 
-One trap worth recording: use **calendar** ranking (`.c.`), not open interest
-(`.n.`). OI ranking does not walk the curve in expiry order — a distant December
-contract routinely carries more open interest than the second month — so
-`CL.n.1` is not the second month, and differencing it against `CL.n.0` produces
-a "spread" of around −$21 rather than the real −$1.80.
+DR2009's ratio statistic compares the scale of partial sums either side of a
+split, with nothing to normalise each side by its own innovation variance. A
+pure variance break moves it with no change in persistence — and this series has
+the large variance breaks shown above. Wild-bootstrap p-values, which preserve
+the data's volatility pattern and hold persistence fixed:
 
-### What is already covered, keyless
+| window | constant-variance verdict | p under I(1) null |
+|---|---|---|
+| 1861–1965 | rejects, as the paper reports | 0.41 – 0.53 |
+| 1881–2008 | MS rejects | 0.17 – 0.33 |
+| 1881–2026 | none clears the I(1) critical value | 0.41 – 0.47 |
+
+The statistic's reciprocal peaks at a 1934 split — the volatility break. Direct
+AR(1) estimates on the log real price run 0.54, 0.63, 0.82, 0.75 across the four
+regimes: the first epoch is the *least* persistent.
+
+---
+
+## DR2014 — inventories, price and the supply regime
+
+Open data limit what can be compared: Period I starts in 1956 rather than 1931,
+and Period II uses US measures where the paper uses world production, OECD
+stocks and OECD+6 GDP.
+
+### What the estimates are
+
+Across eight specifications (logs or levels × restricted or unrestricted
+constant × HQ or the paper's lag length):
+
+| window | inventory–price positive | negative | cointegrated at 5% |
+|---|---|---|---|
+| Period I, 1956–1972 | 1 | 3 | 4 / 4 — price insignificant throughout |
+| Period II, paper's window to 2011 | 4 | 4 | **0 / 8** |
+| Period II, through 2026 | 8 | 0 | 8 / 8 |
+
+With US measures the paper's Period II result is not reproduced on its own
+window. Through 2026 the sign is robust, but it comes from 2012 onward.
+
+### What the regression identifies
+
+Availability is constructed as `stocks(t−1) + production(t)` and storage is
+`stocks(t)`, so `availability − storage ≡ apparent use`. Whenever use is
+cointegrated with income and price, the four variables are cointegrated with a
+vector of the form (1, −1, ·, ·), whatever storage does. So finding
+cointegration does not test storage behaviour.
+
+- The paper's Period I availability coefficient is **−0.97** (s.e. 0.05): the
+  identity's −1.
+- Run on data simulated from the paper's own model, the regression returns
+  **(1, −1, 0, 0)** under restricted supply, with income and price signs at
+  coin-flip rates.
+- A simulated world with no storage behaviour at all passes the test
+  (`tests/test_audit.py`).
+- An LR test of the identity restriction does not reject it on either Period II
+  window, but does reject it on our 1956–72 Period I data (p < 0.001), so not
+  every estimate is the bare identity.
+- The paper's Period II vector (availability −2.60) is not the identity's. Its
+  own trace test rejects rank ≤ 1 at 5%, so a single vector there is a
+  combination of two. See [the audit](docs/replication-audit.md#34-dr2014s-regression-contains-an-accounting-identity).
+
+---
+
+## The model
+
+Every experiment starts at the deterministic steady state.
+
+### Against the paper's figures
+
+At the calibration DR2009's figures are drawn with — which differs from its
+footnote 28 (elasticity −0.5 not −0.2; persistence 0.45 not 0.5; a shock of
+0.09, nine stated standard deviations not three):
+
+| | Paper | This repo |
+|---|---|---|
+| storage rule: kink, x(1.5), p(1.5) | ≈1.00, ≈0.38, ≈0.80 | 1.008, 0.374, 0.788 |
+| steady state; baseline price | 1.275; 0.615 | 1.2743; 0.616 |
+| availability after shock | 1.165 1.135 1.11 1.095 | 1.165 1.133 1.108 1.092 |
+| price after shock | .755 .79 .82 .84 | .757 .794 .818 .845 |
+| storage after shock | .021 .013 .0065 | .016 .011 .003 to .020 .014 .007 |
+| peak volatility ratio (paper's measure) | 2.2 | 1.75 – 1.89 |
+| ratio in true dispersion | — | 1.40 when the shock lands, 1.05 – 1.25 after |
+
+### The 2×2, at DR2014's footnote-8 calibration
+
+| demand / supply | storage after +3σ shock | volatility ratio, paper's measure | true dispersion | AR(1) log price |
+|---|---|---|---|---|
+| stationary / flexible | releases | 0.71 | 0.64 | 0.28 |
+| stationary / restricted | releases | 0.92 | 0.93 | 0.60 |
+| growth / flexible | releases | 0.96 | 0.93 | 0.03 |
+| **growth / restricted** | **accumulates** | **1.21** | **1.11** | **0.89** |
+
+One cell out of four combines amplified volatility with a highly persistent
+price. That requires both ingredients: a growth shock raises income's level
+permanently, restricted supply tracks the deterministic trend and does not
+follow, so relative income jumps and never returns. Relative income is a state
+variable in that cell and no other for exactly this reason.
+
+---
+
+## Bouchouev's spread–inventory claims on our data
+
+The spread is the one object the identity above cannot enter. Weekly WTI M1 − M2
+against Cushing stocks, 2011–2026:
+
+- **Inverse relation of about −60%:** reproduced — **−0.65** on his 2011–2022
+  window (95% CI −0.80 to −0.45), and stable across three sub-periods that
+  straddle the shale transition.
+- **Nonlinearity at the boundaries:** present in the tails — the 43 largest
+  backwardations sit at a median utilisation of 0.35 and the 17 largest
+  contangos at 0.95 — but not in decile medians.
+- **The spread leads inventories:** supported at horizons up to about a month.
+  From eight weeks on, utilisation carries slightly more information about later
+  spread changes than the reverse. These are raw correlations, without standard
+  errors.
+
+Since 2023 the correlation is weak and its sign depends on how capacity is
+proxied; real working-capacity data are needed before reading that window.
+
+---
+
+## The integrated model
+
+Bouchouev's squeeze model assumes its inventory process; Dvir–Rogoff's model can
+generate one. `StorageModel(x_max=...)` adds a storage capacity — the second
+boundary — and the result is expressed in Bouchouev's coordinates: capacity
+utilisation and the futures spread. Run at demand elasticity −0.1, where only
+the elasticity bounds the one-boundary model's storage.
+
+**Three bridges, all verified in the model:**
+
+1. *The squeeze formula is nested.* The model's spread decomposes exactly into
+   P(stockout) × an upside squeeze + P(full) × a downside squeeze + carry — his
+   eq. 3.12 with finite squeeze sizes set by the demand curve.
+2. *The supply regime is the inventory process.* Restricted supply gives
+   inventory persistence of 0.90–0.95 and makes inventory **changes** persistent
+   (0.34–0.37); flexible supply gives 0.46–0.66 and none (0.00).
+3. *A capacity cures the degeneracy* at realistic elasticity.
+
+**Against weekly Cushing data:**
+
+| | result |
+|---|---|
+| inventory changes are persistent (0.45–0.58 weekly, robust to seasonal adjustment) | the restricted-supply signature, in every window |
+| squeeze model with a second factor (level + flow) vs the book's one-factor version | better at every horizon on 2019–2022 (out-of-sample R² 0.33–0.36 against 0.25–0.31), but only the four-week gain (0.25 → 0.33) is statistically clear and survives dropping spring 2020 |
+| squeeze shape vs a straight line in level and flow | **loses** out of sample (0.36 against 0.40) |
+| does the signature vary with measured US supply elasticity? | **no evidence**: one of three rank correlations has the predicted sign |
+| 2023–2026 | **unexplained** by every model |
+
+So the one change with clear empirical support, at a four-week horizon, is
+replacing the squeeze model's one-factor inventory process with level-plus-flow. The regime-switch prediction
+is sharp and cheap to test, and so far the answer is no. The calibration is
+illustrative and the capacity series is a stand-in.
+
+---
+
+## Data and APIs
+
+**No API is needed.** FRED, EIA and Our World in Data serve everything keyless.
+Three things would improve it:
+
+1. **A free EIA API key** (<https://www.eia.gov/opendata/register.php>), added as
+   `EIA_API_KEY=...` in `.env`. Restores US monthly crude stocks to 1920, hence
+   DR2014 Period I to its 1931–1972 sample, and adds world production and OECD
+   stocks.
+2. **Bloomberg**, for two series with no free equivalent: OECD+6 monthly GDP
+   (the OECD discontinued it) and IEA OECD total stocks. Export to
+   `data/external/bloomberg/<name>.csv`; `oilstorage.sources.bloomberg`
+   lists suggested tickers, which should be verified on the Terminal.
+3. **EIA working storage capacity** for Cushing, to replace the capacity
+   stand-in in the spread analysis.
+
+Databento supplies the WTI futures curve (notebooks 05–06 and the spread and
+integrated scripts). Use **calendar** ranking (`CL.c.*`); open-interest ranking
+is not in expiry order. The front two or three contracts for 2010–2026 cost well
+under $1 and are cached in `data/raw`. Long single requests can stall on the
+vendor's side; quarterly requests do not.
 
 | series | source | coverage |
 |---|---|---|
-| Annual nominal crude price (US avg → Arabian Light → Brent) | Energy Institute via Our World in Data | 1861–2025 |
-| Brent monthly (extends the annual series) | FRED `MCOILBRENTEU` | 1987-05 → 2026-10 |
-| Long US CPI, 1967 = 100 | Minneapolis Fed (committed CSV) | 1800–2026 |
-| US CPI-U monthly | FRED `CPIAUCNS` | 1913-01 → 2026-09 |
-| US industrial production | FRED `INDPRO` | 1919-01 → 2026-09 |
-| US crude production monthly | EIA `MCRFPUS1` | 1920-01 → 2026-08 |
-| US refiner acquisition cost, imported | EIA `R1300____3` | 1974-01 → 2026-09 |
-| US total petroleum stocks | EIA `MTTSTUS1` | 1956-01 → 2026-08 |
-| US crude stocks (and ex-SPR) | EIA `MCRSTUS1` / `MCESTUS1` | 2005-01 → 2026-08 |
-| Spot WTI monthly | FRED `WTISPLC` | 1946-01 → 2026-10 |
-| Kilian global real activity index | FRED `IGREA` | 1968-01 → 2026-08 |
-| NYMEX WTI futures curve | Databento `GLBX.MDP3` | 2010-06 → 2026-10 |
+| annual nominal crude price | Energy Institute via Our World in Data | 1861–2025 |
+| Brent monthly | FRED `MCOILBRENTEU` | 1987-05 → |
+| long US CPI | Minneapolis Fed (committed CSV) | 1800–2026 |
+| US CPI-U monthly | FRED `CPIAUCNS` | 1913-01 → |
+| US industrial production | FRED `INDPRO` | 1919-01 → |
+| US crude production | EIA `MCRFPUS1` | 1920-01 → |
+| US refiner acquisition cost, imported | EIA `R1300____3` | 1974-01 → |
+| US total petroleum stocks | EIA `MTTSTUS1` | 1956-01 → |
+| Cushing crude stocks, weekly | EIA `W_EPC0_SAX_YCUOK_MBBL` | 2004-04 → |
+| spot WTI monthly | FRED `WTISPLC` | 1946-01 → |
+| WTI futures curve, front contracts | Databento `GLBX.MDP3` | 2010-06 → |
+| PADD 2 and US commercial crude stocks, weekly (Bouchouev's other regions; wired in, not used by the scripts) | EIA `WCESTP21`, `WCESTUS1` | 1982–1990 → |
 
-`build.describe_sources()` prints which source each variable will actually use,
-marks every substitution, and lists what is still missing.
+`build.describe_sources()` prints which source each variable uses and marks
+every substitution.
 
 ---
 
@@ -182,107 +323,50 @@ marks every substitution, and lists what is still missing.
 
 ```
 oilstorage/
-  config.py              periods, epoch dating, model calibration
+  config.py              periods, epoch dating, both papers' calibrations
   build.py               assembles the panels; records every substitution
-  sources/
-    http.py              caching downloader (everything lands in data/raw)
-    fred.py  eia.py      keyless CSV/XLS feeds, plus EIA API v2 when keyed
-    cpi.py               long US CPI, historical splice + live CPI-U
-    ei_review.py         the 1861-onward price series
-    databento_src.py     NYMEX futures via REST (no pyarrow dependency)
-    bloomberg.py         ticker map + CSV drop-in loader
+  sources/               FRED, EIA (monthly + weekly), CPI, price series,
+                         Databento (REST), Bloomberg ticker map
   econ/
-    hlt.py               Harvey-Leybourne-Taylor change-in-persistence test
-    baiperron.py         multiple structural breaks, DP search + supF tests
-    cointegration.py     DF-GLS, Johansen trace, VECM
+    hlt.py               change-in-persistence test + wild bootstrap
+    baiperron.py         multiple structural breaks
+    cointegration.py     DF-GLS, Johansen, VECM, identity check and LR test
   model/
-    storage.py           the 2x2 model, solved by price-function iteration
-    simulate.py          IRFs, amplification, volatility accounting
-notebooks/
-  01_theory_and_algorithm.ipynb     ← start here: theory + every algorithm
-  02_three_epochs_updated.ipynb     DR2009 replication
-  03_cointegration_updated.ipynb    DR2014 replication
-  04_storage_model.ipynb            model solution and figures
-  05_futures_curve.ipynb            Databento extension
-scripts/                CLI entry points
-data/external/          committed reference data (historical CPI)
-data/raw/               download cache (git-ignored)
-outputs/                tables and series written by the scripts
+    storage.py           the 2x2 model, optional second boundary, model-implied spreads
+    simulate.py          impulse responses, volatility paths, dispersion, implied curve
+    squeeze.py           Bouchouev's squeeze model: one- and two-factor, estimation
+notebooks/               01 theory · 02 epochs · 03 cointegration · 04 model · 05 futures
+                         · 06 integrated model
+scripts/                 run_epochs · run_cointegration · run_model · run_spread_inventory
+                         · run_integrated
+docs/                    replication-audit · comparison-bouchouev · integrated-model
+tests/                   80 tests, including replication checks on the papers' windows
 ```
 
-**Start with `notebooks/01_theory_and_algorithm.ipynb`.** It explains the model,
-the mechanism, and precisely what each estimator computes, before any results.
-
 ---
 
-## Notes on method, where this departs from the papers
+## Method notes
 
-These are deliberate and documented in the code; none is hidden.
-
-1. **Critical values are simulated, not tabulated.** For both HLT and
-   Bai–Perron we Monte Carlo the null distribution at the actual sample size and
-   trimming rather than hard-coding published tables. For HLT this replaces the
-   `exp(−bJ)` size correction: we simulate under **both** the I(0) and I(1) nulls
-   and report a rejection only when the statistic clears both — slightly more
-   conservative than the paper. Break-date confidence intervals come from
-   simulating Bai's (1997) `argmax` functional directly.
-
-2. **The deflator is CPI, not the GDP deflator.** BP/EI deflate their own real
-   series with the GDP deflator. Real *levels* therefore differ a little from
-   DR2009's printed table; both break tests run on log growth and are unaffected.
-
-3. **Interpolation is multilinear, not spline.** DR2009 Appendix B uses spline
-   collocation. The equilibrium price function has a genuine kink where storage
-   switches on, and a cubic spline rings around it, so we use linear
-   interpolation on a dense grid.
-
-4. **Relative income is a state only where it has to be.** DR2014 §2.5 carry
-   three state variables in the growth case. Under the supply rules as written,
-   relative income enters neither the availability transition nor effective
-   supply when supply is *flexible*, so it drops out there; it is essential in the
-   `growth + restricted` cell, which is the only one where supply fails to track
-   income and a growth shock therefore moves the price permanently. See
-   `StorageModel.exog_names`.
-
-5. **A genuine replication finding, flagged rather than papered over.** At the
-   published calibration (`C=0.02, β=0.97, σ_ν=0.02, γ=2`) the **growth cells'
-   deterministic steady state is a stockout** — storage is inactive there. The
-   arithmetic is in notebook 01 §5: in any steady state expected prices are flat,
-   so the only motive to store is the convexity of `p(a)=a^-γ`, worth ~0.08% at
-   `σ_ν=0.02`, against a ~5% carry cost. The *sign* results are evaluated where
-   storage is active and are robust; the *quantitative* doubling is sensitive to
-   this, and notebook 04 reports the sensitivity. The simulation helpers detect
-   the case and flag it as `started_off_steady_state`.
-
-6. **Period dating and substitutions** are as described above. Every panel
-   carries its provenance; `Panel.provenance()` prints it.
-
-7. **The break-count rules agree here, but only with enough simulation.**
-   DR2009 had to invoke Bai & Perron's "last significant" tie-breaker (2003,
-   pp. 15–16), because when the first and last regimes resemble each other the
-   standard sequential rule loses power. On the updated sample both rules select
-   three breaks, so the tie-breaker is not load-bearing. One caution: the
-   `supF(1|0)` statistic (10.17) sits close to its simulated 5% critical value
-   (8.89), so `--quick` (100 reps) can push it the wrong side and make the
-   sequential rule report zero breaks. Use the default 500 reps for anything you
-   intend to quote.
-
----
+1. **Settings the papers do not state**, recovered from their numbers: growth is
+   a log difference; Bai–Perron trimming is 10%; break dates are the last year
+   of a regime; the sequential test is computed within each segment; the VECM
+   has an unrestricted constant.
+2. **Critical values are simulated**, not tabulated, at the actual sample size
+   and trimming. For persistence, the wild bootstrap is the one to trust.
+3. **Interpolation is multilinear**, not spline: the price function has a kink
+   where storage switches on.
+4. **Relative income is a state only in the growth/restricted cell**, where
+   supply fails to track income.
+5. **Two calibrations.** `config.BASELINE` is DR2014's footnote 8;
+   `config.DR2009_FIGURES` is what DR2009's figures imply.
 
 ## Caveats
 
-- **Break dates are much less certain than the existence of breaks.** DR2009 say
-  so themselves, and the confidence intervals are wide — ±15 years on the first
-  volatility break. Don't hang a historical narrative on a single year.
-- **Cointegration is not causation.** DR2014 are explicit that causality runs
-  both ways in a storage model. A positive inventory–price relationship is
-  evidence about an equilibrium, not about speculators driving prices.
-- **Unconditional and conditional volatility are different claims.** Storage
-  lowers the unconditional variance of price in every cell of the 2×2; DR2009's
-  amplification claim is conditional on a growth shock. Conflating them makes
-  the model look wrong when it isn't.
-- **The 2026 data point is partial.** The annual series appends the current year
-  from Brent monthly averages once six months exist; `extend_with_fred` records
-  it in `partial_year_months`.
-- **Bloomberg tickers above are unverified suggestions**, not confirmed
-  identifiers. Check them in SECF/FLDS.
+- Break dates are far less certain than the existence of breaks; confidence
+  intervals span one to two decades.
+- DR2014's Period II has not been re-estimated on the paper's data. The identity
+  argument concerns how the variables are constructed and applies to it, but the
+  spec-grid results are for a US-measure variant.
+- Figure values were read off charts.
+- The 2026 annual observation is a partial year, appended from monthly Brent.
+- Nothing here is causal.

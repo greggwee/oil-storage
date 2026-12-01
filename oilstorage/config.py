@@ -139,3 +139,50 @@ class Calibration:
 
 
 BASELINE = Calibration()
+
+#: The calibration DR2009's Figures 6-8 are actually drawn with -- which is not
+#: quite what DR2009's footnote 28 says.  The footnote reports demand elasticity
+#: -0.2, persistence 0.5, shock sd 0.01 and capacity 1.3.  The figures agree on
+#: capacity (production starts at 1.30) and on the background shock sd (the
+#: long-run no-storage volatility of 0.0158 is 2 * 0.01 * E|N(0,1)|), but:
+#:
+#: * every price is consistent with gamma = 2, i.e. elasticity -0.5, not -0.2:
+#:   the baseline price of 0.615 is 1.275^-2 and the stockout price at a = 0.5
+#:   is 4 = 0.5^-2;
+#: * production converges to 1.103 after the shock, which needs persistence
+#:   0.45 (1.3 * exp(-0.09/0.55)); 0.5 would give 1.086;
+#: * the "three standard deviation" shock is 0.09 in the growth rate
+#:   (availability falls from 1.30 / e^0.02 to 1.30 / e^0.11 = 1.165), which is
+#:   nine standard deviations at the stated 0.01.
+#:
+#: Use this, not :data:`BASELINE`, to reproduce DR2009 Section 5.  With it the
+#: solver matches Figure 6's availability, price and production paths and the
+#: shape of Figure 8.  The storage spike is the one place the two persistence
+#: values pull apart: the paper shows 0.021, 0.013, 0.0065; persistence 0.45
+#: gives 0.016, 0.011, 0.003 and 0.5 gives 0.020, 0.014, 0.007.  So no single
+#: value reproduces every panel, and the figure sits between the two.
+DR2009_FIGURES = Calibration(
+    gamma=2.0, C=0.02, beta=0.97, mu=0.02, phi=0.45, sigma_nu=0.01, Zbar=1.3
+)
+
+#: The growth-rate shock DR2009 apply in Figures 6-8, in levels of ``mu``.
+DR2009_SHOCK = 0.09
+
+#: Calibration for the integrated, two-boundary model.  It departs from Dvir
+#: and Rogoff in the one way Bouchouev's critique demands: demand elasticity is
+#: -0.1 rather than -0.5.  At that elasticity only the elasticity bounds their
+#: model's storage (a fifth to a half of a period's supply in steady state; see
+#: ``scripts/run_model.py`` part C), so it is paired with a capacity,
+#: :data:`INTEGRATED_XMAX`.  Shock sizes are scaled down so that price volatility
+#: stays in a sensible range at the steeper demand curve, and the storage cost is
+#: lower so that inventories are held in normal times rather than only in
+#: transitions.  It is an illustrative calibration chosen so that both
+#: boundaries are visited, not an estimate.
+INTEGRATED = Calibration(
+    gamma=10.0, C=0.005, beta=0.97, mu=0.02, rho=0.60, phi=0.45,
+    sigma_eps=0.03, sigma_nu=0.01,
+)
+
+#: Effective storage capacity for :data:`INTEGRATED`, as a share of one period's
+#: trend supply.
+INTEGRATED_XMAX = 0.12

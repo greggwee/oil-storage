@@ -23,6 +23,28 @@ absolute residual.  Computed per replication and averaged period by period
 after a growth shock, DR2009 report that storage roughly doubles volatility in
 the periods right after the shock.
 
+Two things to know about that measure, both verified in
+``docs/replication-audit.md``:
+
+* It mixes risk with path shape.  Without storage the post-shock price path is
+  exactly geometric, so an AR(1) fits it and the residual is pure noise.
+  Storage bends the path away from AR(1) form, and the misfit shows up as
+  "volatility" even though it is perfectly predictable.  :func:`volatility_path`
+  therefore also reports the cross-sectional standard deviation of price growth
+  -- the dispersion an agent actually faces -- which rises by 1.05-1.4x where
+  the residual measure rises by up to 1.8x.
+* It reproduces the paper only at the calibration the paper's figures use
+  (:data:`oilstorage.config.DR2009_FIGURES`) and from the steady state.
+
+Where experiments start
+-----------------------
+Every experiment starts at the deterministic steady state unless ``a0`` says
+otherwise.  In several cells that steady state has zero storage -- the paper's
+own simulations start there too (its Figures 5c and 6c begin at zero).  The
+mechanism does not need positive steady-state storage: after a growth shock
+under restricted supply the price is expected to keep rising, and storage turns
+positive from zero.
+
 Reading the output
 ------------------
 Everything is in *effective* (income-normalised) units, which is how the model
@@ -47,11 +69,58 @@ __all__ = [
     "volatility_accounting",
     "shock_amplification",
     "volatility_path",
+    "off_grid_share",
+    "implied_curve",
 ]
 
 
 def _mean_state(sol: Solution, reps: int) -> dict[str, np.ndarray]:
     return {n: np.full(reps, sol.model.exog_mean(n)) for n in sol.exog_names}
+
+
+def implied_curve(
+    sol: Solution,
+    *,
+    T: int = 300,
+    reps: int = 200,
+    burn: int = 40,
+    seed: int = 20230301,
+) -> dict[str, np.ndarray]:
+    """Simulate the model and express it in Bouchouev's coordinates.
+
+    Returns ``(reps, T - burn)`` arrays of
+
+    ``util``        storage as a share of capacity
+    ``spread``      the deferred time spread (first contract less second),
+                    positive in backwardation
+    ``spread_pct``  the same, as a share of the spot price
+    ``price``       the spot price
+
+    plus ``off_grid_share``.  These are what the squeeze model is fitted to in
+    the data, so anything in :mod:`oilstorage.model.squeeze` can be run on a
+    structural cell: :func:`~oilstorage.model.squeeze.fit_ou` gives the ``k``
+    that cell implies, :func:`~oilstorage.model.squeeze.fit_flow` its flow
+    persistence, and :func:`~oilstorage.model.squeeze.curve_moments` the shape
+    of its spread curve.
+    """
+    m = sol.model
+    if m.x_max is None:
+        raise ValueError("implied_curve needs a model with a capacity x_max")
+    a0, _ = steady_state(sol)
+    rng = np.random.default_rng(seed)
+    paths = _paths(sol, rng.standard_normal((reps, T)) * m.shock_sd, a0)
+    keep = slice(burn, None)
+    a = paths["availability"][:, keep]
+    exog = {n: paths[n][:, keep].ravel() for n in sol.exog_names}
+    spread = sol.spread_at(a.ravel(), **exog).reshape(a.shape)
+    price = paths["price"][:, keep]
+    return {
+        "util": paths["storage"][:, keep] / m.x_max,
+        "spread": spread,
+        "spread_pct": spread / price,
+        "price": price,
+        "off_grid_share": off_grid_share(sol, paths),
+    }
 
 
 def steady_state(sol: Solution, *, tol: float = 1e-12, max_iter: int = 500) -> tuple[float, float]:
@@ -74,18 +143,35 @@ def steady_state(sol: Solution, *, tol: float = 1e-12, max_iter: int = 500) -> t
 
 
 def _start_availability(sol: Solution, a0: float | None) -> tuple[float, bool]:
-    """Pick a starting availability, avoiding a vacuous stockout start."""
-    if a0 is not None:
-        return float(a0), False
-    a_ss, x_ss = steady_state(sol)
-    if x_ss > 1e-8:
+    """Starting availability: the deterministic steady state unless overridden.
+
+    Returns ``(a0, off_steady_state)``.  The steady state is used even when it
+    is a stockout, because that is where DR2009's own experiments start and the
+    amplification mechanism operates from there.
+    """
+    a_ss, _ = steady_state(sol)
+    if a0 is None:
         return a_ss, False
-    # The steady state is a stockout, so storage would never operate and the
-    # experiment would be empty.  Start just inside the storage region.
-    thresh = sol.stockout_threshold()
-    if not np.isfinite(thresh):
-        return a_ss, False
-    return float(thresh * 1.05), True
+    return float(a0), bool(abs(float(a0) - a_ss) > 1e-9)
+
+
+def off_grid_share(sol: Solution, paths: dict[str, np.ndarray]) -> float:
+    """Largest share of simulated states falling outside any solution grid.
+
+    The solution is only defined on its grid; beyond it the exogenous states
+    are clamped and availability is extrapolated linearly.  This matters most
+    in the growth/restricted cell, where log relative income is a random walk
+    and a long simulation will leave any bounded grid.  Treat results with a
+    share above a few percent as unreliable and widen the grid or shorten the
+    horizon.
+    """
+    worst = 0.0
+    a = paths["availability"]
+    worst = max(worst, float(((a < sol.a_grid[0]) | (a > sol.a_grid[-1])).mean()))
+    for name, grid in zip(sol.exog_names, sol.exog_grids):
+        v = paths[name]
+        worst = max(worst, float(((v < grid[0]) | (v > grid[-1])).mean()))
+    return worst
 
 
 @dataclass
@@ -120,7 +206,7 @@ class SimulationResult:
         resp = self.irf["storage"].iloc[self.shock_period : self.shock_period + window]
         total = float(resp.sum())
         if abs(total) < 1e-6:
-            return "flat"
+            return "no response (stocked out throughout)"
         return (
             "accumulates (speculative, amplifying)"
             if total > 0
@@ -190,6 +276,7 @@ def impulse_response(
     reps: int = 20_000,
     shock_period: int = 2,
     shock_sd_multiple: float = 3.0,
+    shock: float | None = None,
     a0: float | None = None,
     seed: int = 20090405,
 ) -> SimulationResult:
@@ -199,19 +286,20 @@ def impulse_response(
     occurs a three standard deviation positive shock".  The shock moves the
     state from the following period onward.
 
-    ``a0`` overrides the starting availability.  It is chosen automatically
-    just inside the storage region when the deterministic steady state is a
-    stockout, which is what happens in the growth cells at the published
-    calibration; ``started_off_steady_state`` records that.
+    ``a0`` overrides the starting availability, which otherwise is the
+    deterministic steady state; ``started_off_steady_state`` records an
+    override.  ``shock`` overrides the size of the shock in the units of the
+    income state (DR2009's Figure 6 uses 0.09 in the growth rate).
     """
     m = sol.model
     start, off_ss = _start_availability(sol, a0)
     rng = np.random.default_rng(seed)
     shocks = rng.standard_normal((reps, T)) * m.shock_sd
 
+    size = shock if shock is not None else shock_sd_multiple * m.shock_sd
     base = _paths(sol, shocks, start)
     bumped = shocks.copy()
-    bumped[:, shock_period - 1] += shock_sd_multiple * m.shock_sd
+    bumped[:, shock_period - 1] += size
     shocked = _paths(sol, bumped, start)
 
     idx = pd.RangeIndex(1, T + 1, name="period")
@@ -275,6 +363,7 @@ def volatility_accounting(
         "ac1_log_price": ac1(p_with),
         "stockout_frequency": float((x_with <= 1e-8).mean()),
         "mean_storage": float(x_with.mean()),
+        "off_grid_share": off_grid_share(sol, with_storage),
     }
 
 
@@ -285,6 +374,7 @@ def shock_amplification(
     reps: int = 20_000,
     shock_period: int = 2,
     shock_sd_multiple: float = 3.0,
+    shock: float | None = None,
     a0: float | None = None,
     window: int = 10,
     seed: int = 20090407,
@@ -295,7 +385,9 @@ def shock_amplification(
     rng = np.random.default_rng(seed)
     base_shocks = rng.standard_normal((reps, T)) * m.shock_sd
     bumped = base_shocks.copy()
-    bumped[:, shock_period - 1] += shock_sd_multiple * m.shock_sd
+    bumped[:, shock_period - 1] += (
+        shock if shock is not None else shock_sd_multiple * m.shock_sd
+    )
 
     p_base = _paths(sol, base_shocks, start)
     p_shock = _paths(sol, bumped, start)
@@ -336,25 +428,41 @@ def volatility_path(
     *,
     T: int = 30,
     reps: int = 20_000,
-    shock_period: int = 2,
+    shock_period: int = 1,
     shock_sd_multiple: float = 3.0,
+    shock: float | None = None,
     a0: float | None = None,
     seed: int = 20090408,
 ) -> pd.DataFrame:
     """DR2009 Figure 8: per-period price volatility, with and without storage.
 
-    The measure is DR2009's own: within each replication regress the growth
-    rate of price on its lag and take the absolute residual, then average
-    across replications period by period.  Returns a frame indexed by period
-    with ``with_storage``, ``no_storage`` and ``ratio``.
+    Two measures, side by side:
+
+    ``with_storage`` / ``no_storage`` / ``ratio``
+        DR2009's own measure: within each replication regress the growth rate
+        of price on its lag and take the absolute residual, then average across
+        replications period by period.
+    ``sd_with`` / ``sd_no`` / ``sd_ratio``
+        The cross-sectional standard deviation of price growth in each period
+        -- the dispersion an agent actually faces, free of the AR(1) fit.
+
+    The two disagree in size.  Storage bends the post-shock path away from the
+    geometric form an AR(1) fits exactly, so part of the first ratio is
+    predictable misfit rather than risk; the second is the cleaner statement.
+
+    The shock is drawn in ``shock_period`` (1 by default, so the run opens with
+    it, as the paper's does) and moves the state from the next period on.
     """
     m = sol.model
     start, off_ss = _start_availability(sol, a0)
     rng = np.random.default_rng(seed)
     shocks = rng.standard_normal((reps, T)) * m.shock_sd
-    shocks[:, shock_period - 1] += shock_sd_multiple * m.shock_sd
+    shocks[:, shock_period - 1] += (
+        shock if shock is not None else shock_sd_multiple * m.shock_sd
+    )
 
-    p_with = _paths(sol, shocks, start)["price"]
+    paths = _paths(sol, shocks, start)
+    p_with = paths["price"]
     p_without = _no_storage_path(sol, shocks, start)
 
     def abs_resid(p: np.ndarray) -> np.ndarray:
@@ -378,8 +486,19 @@ def volatility_path(
         index=pd.RangeIndex(1, T + 1, name="period"),
     )
     out["ratio"] = out["with_storage"] / out["no_storage"]
+
+    # True dispersion: cross-sectional sd of price growth, period by period.
+    pad1 = np.full(1, np.nan)
+    sd_with = np.concatenate([pad1, np.diff(np.log(p_with), axis=1).std(axis=0, ddof=1)])
+    sd_no = np.concatenate([pad1, np.diff(np.log(p_without), axis=1).std(axis=0, ddof=1)])
+    out["sd_with"] = sd_with
+    out["sd_no"] = sd_no
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out["sd_ratio"] = sd_with / sd_no
+
     out.attrs["model"] = m.label
     out.attrs["a0"] = start
     out.attrs["started_off_steady_state"] = off_ss
     out.attrs["shock_period"] = shock_period
+    out.attrs["off_grid_share"] = off_grid_share(sol, paths)
     return out

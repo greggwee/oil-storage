@@ -41,12 +41,65 @@ The paper's empirical argument runs in three steps, and so does this module.
    price co-move.  That is speculative storage, and it is what makes storage
    amplify rather than damp shocks.
 
+Deterministic terms
+-------------------
+DR2014 write the model with a constant ``a_0`` outside the cointegrating
+relation, "accounting for the possible existence of time trends in some of the
+component series", and their Table 1 critical values (47.21, 29.68) are the
+unrestricted-constant case.  That is ``deterministic="co"`` here and it is the
+default.  The alternative ``"ci"`` restricts the constant to the cointegrating
+relation; it rules out linear trends in the levels and is *not* what the paper
+estimates.  The choice is not innocuous: on the paper's Period II window the
+sign of the price coefficient depends on it.
+
+Logs or levels
+--------------
+DR2014 do not say cleanly.  Table 2's note mentions "log of inventories", but
+the text reads the availability coefficient as a "linear effect" and calls the
+price coefficient large because "storage is measured in millions of barrels",
+which is levels.  :func:`run_regime` defaults to logs and takes ``log=False``;
+report both.
+
 Seasonal dummies
 ----------------
 ``coint_johansen`` has no seasonal-dummy option, so for the rank test we remove
 monthly means first (adding the grand mean back so levels are unchanged) and
 note it; the VECM estimates in :func:`vecm` carry ``seasons=12`` directly, which
 is what the reported table depends on.
+
+The accounting identity inside this regression
+----------------------------------------------
+Read this before interpreting any coefficient.  Availability is *constructed*
+as ``stocks(t-1) + production(t)`` and storage is ``stocks(t)``, so
+
+    availability(t) - storage(t)  ==  apparent use(t)
+
+by identity.  Two of the four variables therefore differ by consumption, and
+"storage, availability, income and price are cointegrated" is the same
+statement as "apparent use is cointegrated with income and price" -- a long-run
+demand function.  Any model in which oil use is tied to income and price
+delivers it; the storage arbitrage condition is not needed and is not tested.
+
+When the estimated vector is that identity vector, ``g_availability`` is -1
+in levels and ``g_income``, ``g_price`` are the income and price terms of the
+use relation.  DR2014's Period I availability coefficient is -0.97 (s.e. 0.05).
+Their Period II one is -2.60, and their own trace test there rejects rank <= 1
+at 5%, so that vector is a combination of two.  :func:`identity_restriction_test`
+tests the restriction directly: on our data it is not rejected in Period II
+and is rejected on the 1956-72 Period I window.  Their unexplained Period II
+income sign (+37.75) is what a demand relation predicts -- use rises with
+income -- and their price sign (-22.57), read as speculative storage, is what a
+downward-sloping demand curve predicts.
+
+The model agrees.  ``P = ((A - X)/Y)^-gamma`` holds exactly in every regime, so
+holding availability and income fixed, storage and price are tied by the demand
+curve alone.  On model-simulated data this regression returns (1, -1, 0, 0)
+under restricted supply, with income and price signs at coin-flip rates.
+
+:func:`identity_check` reports all of this for a panel.  Bouchouev makes the
+underlying point about the same identity (*Virtual Barrels*, eq. 3.2): it "does
+not represent any model or assumption", and demand is in practice
+"synthetically reconstructed" from it.  See ``docs/replication-audit.md``.
 """
 
 from __future__ import annotations
@@ -66,6 +119,8 @@ __all__ = [
     "johansen",
     "VecmResult",
     "vecm",
+    "identity_check",
+    "identity_restriction_test",
     "run_regime",
 ]
 
@@ -135,7 +190,12 @@ def deseasonalise(panel: pd.DataFrame) -> pd.DataFrame:
 
 
 def select_lag(
-    panel: pd.DataFrame, *, maxlags: int = 24, criterion: str = "hqic", seasons: int = 12
+    panel: pd.DataFrame,
+    *,
+    maxlags: int = 24,
+    criterion: str = "hqic",
+    seasons: int = 12,
+    deterministic: str = "co",
 ) -> int:
     """Lag order for the differenced terms, by information criterion.
 
@@ -148,7 +208,7 @@ def select_lag(
     res = select_order(
         panel.to_numpy(dtype=float),
         maxlags=maxlags,
-        deterministic="ci",
+        deterministic=deterministic,
         seasons=seasons,
     )
     return int(max(1, getattr(res, criterion)))
@@ -278,7 +338,7 @@ def vecm(
     k_ar_diff: int,
     coint_rank: int = 1,
     seasons: int = 12,
-    deterministic: str = "ci",
+    deterministic: str = "co",
     expected_signs: tuple[int, ...] | None = None,
 ) -> VecmResult:
     """Estimate a VECM and return the cointegrating vector.
@@ -333,6 +393,121 @@ def vecm(
     )
 
 
+def identity_check(
+    panel: pd.DataFrame, *, k_ar_diff: int = 1, seasons: int = 12
+) -> dict:
+    """How much of the four-variable vector is the accounting identity?
+
+    ``panel`` must be in **levels** with columns ``storage``, ``availability``,
+    ``income`` and ``price``.  Because availability is lagged storage plus
+    production, ``availability - storage`` is apparent use.  This function
+
+    * builds that series,
+    * tests whether ``(use, income, price)`` is cointegrated on its own, and
+    * reports the four-variable vector that would follow from the identity and
+      that use relation alone: ``(1, -1, +b_income, +b_price)``.
+
+    If the three-variable system is cointegrated and the implied vector is
+    close to the estimated one, the four-variable result is a demand function
+    plus an identity and carries no evidence about storage behaviour.
+    """
+    from statsmodels.tsa.vector_ar.vecm import VECM, coint_johansen
+
+    data = panel[["storage", "availability", "income", "price"]].dropna()
+    use = (data["availability"] - data["storage"]).rename("use")
+    three = pd.concat([use, data["income"], data["price"]], axis=1)
+
+    joh = coint_johansen(deseasonalise(three).to_numpy(dtype=float), 0, k_ar_diff)
+    fit = VECM(
+        three.to_numpy(dtype=float),
+        k_ar_diff=k_ar_diff,
+        coint_rank=1,
+        deterministic="co",
+        seasons=seasons,
+    ).fit()
+    b = np.asarray(fit.beta, dtype=float)[:3, 0]
+    b_income, b_price = float(-b[1]), float(-b[2])
+    return {
+        "use_mean": float(use.mean()),
+        "use_min": float(use.min()),
+        "trace_r0": float(joh.lr1[0]),
+        "cv_5%": float(joh.cvt[0, 1]),
+        "use_cointegrated_5%": bool(joh.lr1[0] > joh.cvt[0, 1]),
+        "use_on_income": b_income,
+        "use_on_price": b_price,
+        "implied_vector": (1.0, -1.0, b_income, b_price),
+    }
+
+
+def identity_restriction_test(
+    panel: pd.DataFrame, *, k_ar_diff: int = 1, seasons: int = 12
+) -> dict:
+    """Likelihood-ratio test that the cointegrating vector is ``(1, -1, *, *)``.
+
+    The accounting identity guarantees a vector of that form whenever apparent
+    use is cointegrated with income and price.  This tests whether the
+    estimated rank-one vector *is* that vector, by Johansen's (1991)
+    restricted estimation ``beta = H phi`` with
+
+        H = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1]]
+
+    for ``(storage, availability, income, price)``.  Short-run lags, an
+    unrestricted constant and seasonal dummies are partialled out, as in
+    :func:`vecm` with ``deterministic="co"``.  The statistic is
+    ``T * [log(1 - rho_1) - log(1 - lambda_1)]``, chi-squared with one degree
+    of freedom under the restriction.
+
+    Not rejecting is what the identity reading predicts; rejecting means the
+    estimated vector carries information beyond the identity (for example the
+    stock level itself), though not necessarily storage behaviour.
+    """
+    from scipy.linalg import eigh
+    from scipy.stats import chi2
+
+    data = panel[["storage", "availability", "income", "price"]].dropna()
+    z = data.to_numpy(dtype=float)
+    k = int(k_ar_diff)
+    dz = np.diff(z, axis=0)
+    T = len(dz) - k
+    y0, y1 = dz[k:], z[k:-1]
+    lags = [dz[k - j:-j] for j in range(1, k + 1)]
+    if isinstance(data.index, pd.PeriodIndex):
+        season = np.asarray(data.index.month)[k + 1:] % seasons
+    else:
+        season = np.arange(k + 1, len(z)) % seasons
+    dummies = [(season == s).astype(float) for s in range(1, seasons)]
+    X = np.column_stack([np.ones(T)] + dummies + lags)
+
+    def resid(Y: np.ndarray) -> np.ndarray:
+        return Y - X @ np.linalg.lstsq(X, Y, rcond=None)[0]
+
+    R0, R1 = resid(y0), resid(y1)
+    S00, S01, S11 = R0.T @ R0 / T, R0.T @ R1 / T, R1.T @ R1 / T
+
+    def first_pair(S01_: np.ndarray, S11_: np.ndarray) -> tuple[float, np.ndarray]:
+        vals, vecs = eigh(S01_.T @ np.linalg.solve(S00, S01_), S11_)
+        i = int(np.argmax(vals))
+        return float(vals[i]), vecs[:, i]
+
+    H = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+    lam, v = first_pair(S01, S11)
+    rho, w = first_pair(S01 @ H, H.T @ S11 @ H)
+    lr = float(T * (np.log(1 - rho) - np.log(1 - lam)))
+    cols = list(data.columns)
+    b_free = v / v[0]
+    b_rest = H @ w
+    b_rest = b_rest / b_rest[0]
+    return {
+        "n_obs": int(T),
+        "k_ar_diff": k,
+        "lr": lr,
+        "p": float(chi2.sf(lr, 1)),
+        "beta_unrestricted": dict(zip(cols, map(float, b_free))),
+        "beta_restricted": dict(zip(cols, map(float, b_rest))),
+        "rejects_5%": bool(chi2.sf(lr, 1) < 0.05),
+    }
+
+
 def run_regime(
     panel: pd.DataFrame,
     regime: Regime,
@@ -342,27 +517,43 @@ def run_regime(
     criterion: str = "hqic",
     k_ar_diff: int | None = None,
     log: bool = True,
+    deterministic: str = "co",
 ) -> dict:
-    """Run all three steps for one regime and collect the results."""
+    """Run all three steps for one regime and collect the results.
+
+    The returned dict also carries ``identity``, the output of
+    :func:`identity_check` on the same sample in levels -- read it alongside
+    the vector, because it says how much of the vector is an accounting
+    identity rather than behaviour.
+    """
     sub = panel.loc[regime.slice(), list(variables)].dropna()
+    levels = sub.copy()
     if log:
         if (sub <= 0).any().any():
             bad = sub.columns[(sub <= 0).any()].tolist()
             raise ValueError(f"non-positive values prevent logs in {bad}")
         sub = np.log(sub)
     lag = k_ar_diff if k_ar_diff is not None else select_lag(
-        sub, maxlags=maxlags, criterion=criterion
+        sub, maxlags=maxlags, criterion=criterion, deterministic=deterministic
     )
     joh = johansen(sub, k_ar_diff=lag)
-    est = vecm(sub, k_ar_diff=lag, expected_signs=regime.expected_signs)
+    est = vecm(
+        sub,
+        k_ar_diff=lag,
+        deterministic=deterministic,
+        expected_signs=regime.expected_signs,
+    )
     return {
         "regime": regime,
         "sample": (str(sub.index[0]), str(sub.index[-1])),
         "n": len(sub),
         "log": log,
+        "deterministic": deterministic,
         "k_ar_diff": lag,
         "unit_roots": unit_root_table(sub),
         "johansen": joh,
         "rank_5%": joh.rank("5%"),
         "vecm": est,
+        "identity": identity_check(levels, k_ar_diff=lag),
+        "identity_lr": identity_restriction_test(levels, k_ar_diff=lag),
     }

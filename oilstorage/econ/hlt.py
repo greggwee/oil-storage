@@ -58,6 +58,34 @@ decision that does not depend on taking an a-priori stand on I(0) vs I(1) --
 and is reproducible without a lookup table.  Report a rejection only when the
 statistic clears its critical value under both nulls, which is how DR2009 read
 their Table 2.
+
+The statistic is not robust to a change in volatility
+-----------------------------------------------------
+``K(tau)`` compares the *scale* of partial sums either side of the split and
+nothing normalises the two sides by their own innovation variance.  A pure
+variance break therefore moves ``K`` with no change in persistence at all, and
+both sets of critical values above assume constant variance.  Cavaliere and
+Taylor (2008, J. Econometrics 147) show ratio-based persistence tests are badly
+oversized under non-stationary volatility.
+
+This matters here because DR2009 document large volatility breaks in the very
+same series (their Table 3), and run this test on the price *level*, where the
+innovation standard deviation falls roughly seventeen-fold between 1861-1878
+and 1935-1972.  :func:`wild_bootstrap` gives p-values that hold the persistence
+fixed while preserving whatever volatility pattern the data have: each
+innovation is multiplied by an independent +/-1, which keeps its magnitude and
+date and destroys only its sign.  On the windows DR2009 use, the I(1) null is
+then *not* rejected (p between 0.2 and 0.7), so the evidence for a change in
+persistence does not survive.  See ``docs/replication-audit.md``.
+
+Verified against the paper
+--------------------------
+On the 1861-1965 window the raw statistics reproduce Table 2 (MSR 124.4 vs
+125.5, MER 257.1 vs 261.8, MXR 522.5 vs 559.8), and MS on 1881-2008 does (36.2
+vs 35.6).  ME and MX on the late window do not (41.1 and 90.6 against 146.4 and
+320.6).  Those two are set by a single split date and are fragile; note also
+that the reported ME and MX are not mutually consistent under the stated
+formula, which bounds ME within ``log(N)`` of ``MX/2``.
 """
 
 from __future__ import annotations
@@ -75,6 +103,7 @@ __all__ = [
     "modify",
     "critical_values",
     "change_point",
+    "wild_bootstrap",
     "run",
 ]
 
@@ -257,6 +286,65 @@ def change_point(
     raise ValueError(f"direction must name a direction, got {direction!r}")
 
 
+def wild_bootstrap(
+    y: np.ndarray | pd.Series,
+    *,
+    reps: int = 600,
+    trim: tuple[float, float] = DEFAULT_TRIM,
+    seed: int = 20090403,
+) -> pd.DataFrame:
+    """Volatility-robust p-values for the nine statistics, under both nulls.
+
+    The wild bootstrap rebuilds the series from its own innovations, each
+    multiplied by an independent Rademacher draw.  That preserves the size and
+    timing of every innovation -- hence any pattern of unconditional volatility,
+    with no break dates assumed -- while imposing constant persistence:
+
+    ``I(0)`` null
+        resample the residuals from a linear trend fitted to the whole series.
+    ``I(1)`` null
+        resample the demeaned first differences and cumulate them.
+
+    Returns a frame indexed by null with one column of p-values per statistic.
+    A change in persistence is supported only if a statistic has a small
+    p-value under **both** nulls.
+    """
+    y = np.asarray(pd.Series(y).dropna(), dtype=float)
+    T = y.size
+    rng = np.random.default_rng(seed)
+    obs = statistics(k_sequence(y, trim=trim)["K"])
+
+    t = np.arange(1.0, T + 1.0)
+    X = np.column_stack([np.ones(T), t])
+    level_resid = y - X @ np.linalg.lstsq(X, y, rcond=None)[0]
+    diffs = np.diff(y)
+    diffs = diffs - diffs.mean()
+
+    out = {}
+    for null in ("I(0)", "I(1)"):
+        exceed = {name: 0 for name in STAT_NAMES}
+        done = 0
+        for _ in range(reps):
+            if null == "I(0)":
+                ystar = level_resid * rng.choice([-1.0, 1.0], T)
+            else:
+                ystar = np.concatenate(
+                    [[0.0], np.cumsum(diffs * rng.choice([-1.0, 1.0], T - 1))]
+                )
+            try:
+                draw = statistics(k_sequence(ystar, trim=trim)["K"])
+            except ValueError:  # pragma: no cover
+                continue
+            done += 1
+            for name in STAT_NAMES:
+                if draw[name] >= obs[name]:
+                    exceed[name] += 1
+        out[null] = {name: exceed[name] / max(done, 1) for name in STAT_NAMES}
+    res = pd.DataFrame(out).T
+    res.index.name = "null"
+    return res
+
+
 @dataclass
 class PersistenceTest:
     """Result of a change-in-persistence test on one sample."""
@@ -268,13 +356,18 @@ class PersistenceTest:
     crit: pd.DataFrame | None
     break_positions: dict[str, int] = field(default_factory=dict)
     modified: dict[str, float] | None = None
+    wild: pd.DataFrame | None = None
 
     @property
     def T(self) -> int:
         return len(self.index)
 
     def break_label(self, direction: str):
-        """The break date, in the units of the original index."""
+        """The break date: the **first** observation of the new regime.
+
+        DR2009 do not state their convention; on their windows this estimator
+        returns 1882 and 1973 where they report 1877 and 1972.
+        """
         pos = self.break_positions.get(direction)
         return None if pos is None else self.index[min(pos, len(self.index) - 1)]
 
@@ -298,6 +391,10 @@ class PersistenceTest:
                 for null in self.crit.index.get_level_values("null").unique():
                     row[f"cv_{null}_{int(level*100)}%"] = self.crit.loc[(null, level), name]
                 row["rejects"] = self.rejects(name, level)
+            if self.wild is not None:
+                for null in self.wild.index:
+                    row[f"wild_p_{null}"] = self.wild.loc[null, name]
+                row["rejects_robust"] = bool((self.wild[name] < level).all())
             rows.append(row)
         return pd.DataFrame(rows).set_index("statistic")
 
@@ -329,6 +426,7 @@ def run(
     nulls: tuple[str, ...] = ("I(0)", "I(1)"),
     levels: tuple[float, ...] = (0.10, 0.05, 0.01),
     b: float | dict[str, float] | None = None,
+    wild_reps: int | None = None,
     seed: int = 20090401,
 ) -> PersistenceTest:
     """Run the full change-in-persistence test on a single series.
@@ -341,6 +439,11 @@ def run(
         Monte Carlo replications for critical values; ``None`` skips them.
     b:
         If given, also report HLT-modified statistics ``stat * exp(-b*J)``.
+    wild_reps:
+        If given, also compute volatility-robust wild-bootstrap p-values with
+        this many replications (see :func:`wild_bootstrap`).  Recommended: the
+        simulated critical values assume constant variance, which this series
+        does not have.
     """
     y = pd.Series(y).dropna()
     seq = k_sequence(y.to_numpy(), trim=trim)
@@ -364,4 +467,9 @@ def run(
         crit=crit,
         break_positions=breaks,
         modified=modify(stats, J, b) if b is not None else None,
+        wild=(
+            wild_bootstrap(y.to_numpy(), reps=wild_reps, trim=trim, seed=seed + 7)
+            if wild_reps
+            else None
+        ),
     )
